@@ -22,6 +22,8 @@
 		<PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.0" />
 		<PackageReference Include="Moq" Version="4.20.70" />
 		<PackageReference Include="FluentAssertions" Version="6.12.0" />
+		<!-- Pulled in transitively at 8.0.20 (known high-severity advisory GHSA-x33c-w48q-qrgc, fixed in 8.0.34). Pinned so the build stays free of vulnerable packages. -->
+		<PackageReference Include="Microsoft.AspNetCore.WebUtilities" Version="8.0.34" />
 	</ItemGroup>
 
 	<ItemGroup>
