@@ -169,7 +169,7 @@ public class PortalAuthService : IPortalAuthService
                 user.Id, user.Email, user.PortalUserType);
             var refreshToken = _tokenService.GenerateRefreshToken();
 
-            user.RefreshToken = refreshToken;
+            user.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(refreshToken);
             user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
             await _unitOfWork.PortalUsers.UpdateAsync(user);
             await _unitOfWork.SaveChangesAsync();
@@ -312,8 +312,10 @@ public class PortalAuthService : IPortalAuthService
     {
         try
         {
+            // only the hash of a refresh token is stored, so a copy of the database cannot be used to keep a session alive
+            var presentedHash = ShmsBackend.Api.Common.RefreshTokenHash.Of(dto.RefreshToken);
             var user = await _unitOfWork.PortalUsers.GetFirstOrDefaultAsync(
-                u => u.RefreshToken == dto.RefreshToken);
+                u => u.RefreshToken == presentedHash);
 
             if (user == null)
             {
@@ -342,7 +344,7 @@ public class PortalAuthService : IPortalAuthService
                 user.Id, user.Email, user.PortalUserType);
             var newRefreshToken = _tokenService.GenerateRefreshToken();
 
-            user.RefreshToken = newRefreshToken;
+            user.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(newRefreshToken);
             user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
             await _unitOfWork.PortalUsers.UpdateAsync(user);
             await _unitOfWork.SaveChangesAsync();
@@ -405,7 +407,7 @@ public class PortalAuthService : IPortalAuthService
 
             // 6-digit OTP, single use, 15-minute expiry — stored hashed, never in plaintext
             var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
-            user.PasswordResetToken = BCrypt.Net.BCrypt.HashPassword(otp);
+            user.PasswordResetToken = BCrypt.Net.BCrypt.HashPassword(otp, 12);
             user.PasswordResetTokenExpiry = DateTime.UtcNow.AddMinutes(15);
             user.PasswordResetAttempts = 0;
             await _unitOfWork.PortalUsers.UpdateAsync(user);

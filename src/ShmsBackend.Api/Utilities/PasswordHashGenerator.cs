@@ -10,7 +10,7 @@ public static class PasswordHashGenerator
 {
     public static string GenerateHash(string password)
     {
-        return BCrypt.Net.BCrypt.HashPassword(password, workFactor: 11);
+        return BCrypt.Net.BCrypt.HashPassword(password, workFactor: 12);
     }
 
     public static bool VerifyHash(string password, string hash)

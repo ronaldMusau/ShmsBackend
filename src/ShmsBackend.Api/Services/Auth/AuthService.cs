@@ -174,7 +174,7 @@ public class AuthService : IAuthService
             var accessToken = _tokenService.GenerateAccessToken(admin.Id, admin.Email, admin.UserType);
             var refreshToken = _tokenService.GenerateRefreshToken();
 
-            admin.RefreshToken = refreshToken;
+            admin.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(refreshToken);
             admin.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
             admin.RecoveryRequestedAt = null;   // they got in, so an open recovery request is settled
             await _unitOfWork.Admins.UpdateAsync(admin);
@@ -283,8 +283,10 @@ public class AuthService : IAuthService
     {
         try
         {
+            // only the hash of a refresh token is stored, so a copy of the database cannot be used to keep a session alive
+            var presentedHash = ShmsBackend.Api.Common.RefreshTokenHash.Of(refreshTokenDto.RefreshToken);
             var admin = await _unitOfWork.Admins
-                .GetFirstOrDefaultAsync(a => a.RefreshToken == refreshTokenDto.RefreshToken);
+                .GetFirstOrDefaultAsync(a => a.RefreshToken == presentedHash);
 
             if (admin == null)
             {
@@ -307,7 +309,7 @@ public class AuthService : IAuthService
             var accessToken = _tokenService.GenerateAccessToken(admin.Id, admin.Email, admin.UserType);
             var newRefreshToken = _tokenService.GenerateRefreshToken();
 
-            admin.RefreshToken = newRefreshToken;
+            admin.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(newRefreshToken);
             admin.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
             await _unitOfWork.Admins.UpdateAsync(admin);
             await _unitOfWork.SaveChangesAsync();
@@ -369,7 +371,7 @@ public class AuthService : IAuthService
             }
 
             var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
-            admin.PasswordResetToken = BCrypt.Net.BCrypt.HashPassword(otp);
+            admin.PasswordResetToken = BCrypt.Net.BCrypt.HashPassword(otp, 12);
             admin.PasswordResetTokenExpiry = DateTime.UtcNow.AddMinutes(15);
             admin.PasswordResetAttempts = 0;
             await _unitOfWork.Admins.UpdateAsync(admin);
@@ -422,7 +424,7 @@ public class AuthService : IAuthService
                 return ApiResponse<string>.FailureResponse("Invalid OTP code.");
             }
 
-            admin.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword);
+            admin.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword, 12);
             admin.PasswordResetToken = null;
             admin.PasswordResetTokenExpiry = null;
             admin.PasswordResetAttempts = 0;
@@ -457,7 +459,7 @@ public class AuthService : IAuthService
                 return ApiResponse<string>.FailureResponse("Current password is incorrect");
             }
 
-            admin.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword);
+            admin.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword, 12);
             admin.UpdatedAt = DateTime.UtcNow;
 
             await _unitOfWork.Admins.UpdateAsync(admin);

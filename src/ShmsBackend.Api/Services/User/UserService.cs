@@ -50,7 +50,7 @@ public class UserService : IUserService
         }
 
         var temporaryPassword = createUserDto.Password;
-        var passwordHash = BCrypt.Net.BCrypt.HashPassword(temporaryPassword);
+        var passwordHash = BCrypt.Net.BCrypt.HashPassword(temporaryPassword, 12);
 
         // Generate email verification token
         var verificationToken = GenerateVerificationToken();

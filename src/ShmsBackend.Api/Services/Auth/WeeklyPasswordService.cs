@@ -44,7 +44,7 @@ public class WeeklyPasswordService : IWeeklyPasswordService
         _context.WeeklyDefaultPasswords.Add(new WeeklyDefaultPassword
         {
             Id = Guid.NewGuid(),
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(plaintext),
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(plaintext, 12),
             GeneratedAt = now,
             ExpiresAt = now.AddDays(7),
             IsActive = true

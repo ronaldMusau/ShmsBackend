@@ -44,7 +44,7 @@ public class WeeklyClientPasswordService : IWeeklyClientPasswordService
         _context.WeeklyClientPasswords.Add(new WeeklyClientPassword
         {
             Id = Guid.NewGuid(),
-            PasswordHash = BCrypt.Net.BCrypt.HashPassword(plaintext),
+            PasswordHash = BCrypt.Net.BCrypt.HashPassword(plaintext, 12),
             GeneratedAt = now,
             ExpiresAt = now.AddDays(7),
             IsActive = true

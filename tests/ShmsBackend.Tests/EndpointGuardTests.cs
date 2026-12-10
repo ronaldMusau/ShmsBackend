@@ -46,7 +46,10 @@ public class EndpointGuardTests
         {
             "AuthController", "PortalAuthController", "EmailVerificationController", "HealthController",
             "CompanySettingsController", "SecureChannelController", "PublicListingController",
-            "PublicHouseTypeController", "PushConfigController", "PaymentController"
+            "PublicHouseTypeController", "PushConfigController", "PaymentController",
+            // PayoutsController: only its two M-Pesa B2C callbacks (Result, Timeout) are anonymous, by design.
+            // Each answers 404 unless the secret in the URL is right, and both are rate-limited.
+            "PayoutsController"
         };
         var unexpected = actual.Where(a => !allowedControllers.Any(c => a.StartsWith(c + "."))).ToList();
         Assert.True(unexpected.Count == 0,

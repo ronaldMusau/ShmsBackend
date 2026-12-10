@@ -157,7 +157,7 @@ public class EmailVerificationController : ControllerBase
             }
             // For "forgot-password" flow, no current password check — that's the point
 
-            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(setPasswordDto.NewPassword);
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(setPasswordDto.NewPassword, 12);
             user.IsEmailVerified = true;
             user.EmailVerificationToken = null;
             user.EmailVerificationTokenExpiry = null;
