@@ -14,6 +14,9 @@ namespace ShmsBackend.Api.Controllers;
 [Route("api/payments")]
 public class PaymentController : ControllerBase
 {
+    /// <summary>The signed-in staff member, recorded on a pay-on-behalf prompt so they are told how it ended.</summary>
+    private Guid? StaffUserId() => Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var g) ? g : null;
+
     private readonly IPaymentService _paymentService;
     private readonly IMpesaService _mpesaService;
     private readonly ShmsDbContext _context;
@@ -206,7 +209,7 @@ public class PaymentController : ControllerBase
                 await _context.SaveChangesAsync();
             }
 
-            var stkResponse = await _paymentService.InitiatePaymentAsync(payment.Id, dto.PhoneNumber, actualChargeAmount);
+            var stkResponse = await _paymentService.InitiatePaymentAsync(payment.Id, dto.PhoneNumber, actualChargeAmount, StaffUserId());
 
             return Ok(new
             {
@@ -313,7 +316,7 @@ public class PaymentController : ControllerBase
             payment.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
 
-            var stkResponse = await _paymentService.InitiatePaymentAsync(paymentId, dto.PhoneNumber);
+            var stkResponse = await _paymentService.InitiatePaymentAsync(paymentId, dto.PhoneNumber, null, StaffUserId());
 
             return Ok(new
             {

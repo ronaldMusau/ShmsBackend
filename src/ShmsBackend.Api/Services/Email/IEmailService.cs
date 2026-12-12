@@ -50,6 +50,8 @@ public interface IEmailService
     Task SendComplaintConfirmationEmailAsync(string toEmail, string firstName, string ticketNumber, string complaintTypeName, string? userId = null, bool isPortalUser = false);
     Task SendComplaintManagementAlertEmailAsync(string toEmail, string firstName, string ticketNumber, string complaintTypeName, string tenantName, string houseNumber, string flatName, string? userId = null, bool isPortalUser = false);
     Task SendComplaintClosedEmailAsync(string toEmail, string firstName, string ticketNumber, string resolutionNotes, string? userId = null, bool isPortalUser = false);
+    // Always-on: what happened to a payment attempt (received, confirmed by M-Pesa, failed). Never preference-gated.
+    Task<bool> SendPaymentOutcomeEmailAsync(string toEmail, string firstName, string subject, string message);
     Task SendComplaintUpdateEmailAsync(string toEmail, string firstName, string ticketNumber, string subject, string message, string? userId = null, bool isPortalUser = false);
     Task SendComplaintEscalatedAgentEmailAsync(string toEmail, string firstName, string ticketNumber, string? userId = null, bool isPortalUser = false);
     Task SendApprovalStepEmailAsync(string toEmail, string firstName, string ticketNumber, int stepOrder, string? userId = null, bool isPortalUser = false);

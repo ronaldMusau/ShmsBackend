@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using ShmsBackend.Api.Services.Email;
+using ShmsBackend.Api.Services.Notifications;
 using ShmsBackend.Data.Context;
 
 namespace ShmsBackend.Api.Services.Payment;
@@ -124,11 +127,17 @@ public class PromptAutoCheckService : BackgroundService
                         return;
                     case PromptAnswer.NotPaid:
                         if (await healer.CloseAttemptAsync(o.Checkout, r.ResultCode!, r.ResultDesc ?? string.Empty))
+                        {
                             _log.LogInformation("M-Pesa says prompt {Checkout} was not paid ({Code}); attempt closed", o.Checkout, r.ResultCode);
+                            await TellRentPayerAsync(scope.ServiceProvider, db, o.Checkout, ct);
+                        }
                         break;
                     case PromptAnswer.PaidMarkNow:
                         if (await MarkPaidAtMpesaAsync(db, o.Checkout, ct))
+                        {
                             _log.LogWarning("M-Pesa says prompt {Checkout} was PAID but no callback arrived; marked PaidAtMpesa for the accountants", o.Checkout);
+                            await TellRentPayerAsync(scope.ServiceProvider, db, o.Checkout, ct);
+                        }
                         break;
                 }
             }
@@ -136,6 +145,37 @@ public class PromptAutoCheckService : BackgroundService
             {
                 _log.LogWarning(ex, "Automatic check of {Checkout} failed; it will be asked again", o.Checkout);
             }
+        }
+    }
+
+    /// <summary>
+    /// Tells the tenant (and the staff member who started a pay-on-behalf) what M-Pesa said about a rent prompt: it failed,
+    /// or it was paid and the receipt is still on its way. Forced: in-app, push and email, ignoring notification preferences.
+    /// Complaint and vacate prompts are told by their own flows. Never throws.
+    /// </summary>
+    private async Task TellRentPayerAsync(IServiceProvider sp, ShmsDbContext db, string checkout, CancellationToken ct)
+    {
+        try
+        {
+            var a = await db.PaymentCheckoutAttempts.IgnoreQueryFilters().AsNoTracking()
+                .FirstOrDefaultAsync(x => x.CheckoutRequestId == checkout, ct);
+            if (a == null) return;
+            var p = await db.Payments.IgnoreQueryFilters().AsNoTracking()
+                .Include(x => x.Tenant).Include(x => x.House)
+                .FirstOrDefaultAsync(x => x.Id == a.PaymentId, ct);
+            if (p == null || p.CheckoutRequestId != checkout) return; // an older prompt that a newer one replaced
+
+            var name = $"{p.Tenant?.FirstName} {p.Tenant?.LastName}".Trim();
+            if (name.Length == 0) name = "the tenant";
+            var outcome = PaymentAttemptOutcome.Describe(a.AttemptStatus, a.ResultCode, a.CreatedAt, DateTime.UtcNow);
+            var notice = PaymentNoticeText.Build(outcome, a.RequestedAmount, $"House {p.House?.HouseNumber}", name);
+            if (notice == null) return;
+            await new PaymentOutcomeNotifier(db, sp.GetRequiredService<INotificationService>(), sp.GetRequiredService<IEmailService>(), _log)
+                .NotifyAsync(p.TenantId, a.InitiatedByUserId, notice, "Payment", p.Id);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _log.LogWarning(ex, "Could not tell the payer about prompt {Checkout}", checkout);
         }
     }
 

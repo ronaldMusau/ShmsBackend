@@ -17,7 +17,7 @@ public interface IPaymentService
 {
     Task<PaymentRecord> CreateInitialPaymentAsync(Guid tenantId, Guid houseId, string phoneNumber);
     Task<(PaymentRecord? Payment, bool PastVacateMonth)> CreateAdvancePaymentRowAsync(Guid tenantId);
-    Task<STKPushResponse> InitiatePaymentAsync(Guid paymentId, string phoneNumber, decimal? overrideAmount = null);
+    Task<STKPushResponse> InitiatePaymentAsync(Guid paymentId, string phoneNumber, decimal? overrideAmount = null, Guid? initiatedByUserId = null);
     Task EnsureServiceChargeAsync(PaymentRecord payment, decimal? payingAmount = null);
     Task ProcessCallbackAsync(MpesaCallback callback);
     Task<STKQueryResponse> QueryPaymentStatusAsync(string checkoutRequestId);
@@ -273,7 +273,7 @@ public class PaymentService : IPaymentService
         return (newPayment, false);
     }
 
-    public async Task<STKPushResponse> InitiatePaymentAsync(Guid paymentId, string phoneNumber, decimal? overrideAmount = null)
+    public async Task<STKPushResponse> InitiatePaymentAsync(Guid paymentId, string phoneNumber, decimal? overrideAmount = null, Guid? initiatedByUserId = null)
     {
         var payment = await _context.Payments
             .Include(p => p.House)
@@ -325,7 +325,8 @@ public class PaymentService : IPaymentService
             CheckoutRequestId = stkResponse.CheckoutRequestID,
             AttemptStatus = "Processing",
             ServiceChargeAmount = payment.ServiceChargeAmount,
-            RequestedAmount = chargeAmount
+            RequestedAmount = chargeAmount,
+            InitiatedByUserId = initiatedByUserId
         });
 
         await _context.SaveChangesAsync();
@@ -676,6 +677,9 @@ public class PaymentService : IPaymentService
             return;
         }
 
+        string? failedStatusToTell = null;
+        string? failedCodeToTell = null;
+
         if (details.IsSuccess && details.Amount.HasValue)
         {
             payment.MpesaResultCode = details.ResultCode.ToString();
@@ -929,6 +933,9 @@ public class PaymentService : IPaymentService
                 }
             }
 
+            // Forced (preference-bypassing) in-app, push and email to the tenant, and to the staff member who started a pay-on-behalf.
+            await NotifyAttemptOutcomeAsync(payment, checkoutAttempt, AttemptStatuses.Success, "0", details.MpesaReceiptNumber, details.Amount);
+
             try
             {
                 await _notificationService.SendToRolesAsync(
@@ -964,6 +971,8 @@ public class PaymentService : IPaymentService
                 checkoutAttempt.ResultCode = details.ResultCode.ToString();
                 checkoutAttempt.ResultDesc = details.ResultDescription;
                 checkoutAttempt.RetryCount++;
+                failedStatusToTell = AttemptStatuses.Cancelled;
+                failedCodeToTell = checkoutAttempt.ResultCode;
             }
         }
         else
@@ -985,6 +994,8 @@ public class PaymentService : IPaymentService
                 checkoutAttempt.ResultCode = details.ResultCode.ToString();
                 checkoutAttempt.ResultDesc = mappedDesc;
                 checkoutAttempt.RetryCount++;
+                failedStatusToTell = AttemptStatuses.Failed;
+                failedCodeToTell = checkoutAttempt.ResultCode;
             }
         }
 
@@ -994,9 +1005,29 @@ public class PaymentService : IPaymentService
         }
 
         await _context.SaveChangesAsync();
+
+        // M-Pesa itself said this prompt did not go through. A late answer for an older, superseded prompt is not worth a message.
+        if (failedStatusToTell != null && !isSupersededAttempt)
+            await NotifyAttemptOutcomeAsync(payment, checkoutAttempt, failedStatusToTell, failedCodeToTell, null, null);
+
         // Unconditional final save for this method — covers the OccupancyStatus=Occupied write above
         // regardless of which branch (initial payment / partial / cancelled / failed) actually ran.
         await _cacheHelper.InvalidatePublicListingsCacheAsync();
+    }
+
+    /// <summary>
+    /// Tells the tenant (and the staff member who started a pay-on-behalf) how an attempt ended, by in-app message, push and email,
+    /// ignoring notification preferences. Wording comes from <see cref="PaymentAttemptOutcome"/> so every screen and message agrees.
+    /// </summary>
+    private Task NotifyAttemptOutcomeAsync(PaymentRecord payment, PaymentCheckoutAttempt? attempt, string status, string? resultCode, string? receipt, decimal? amount)
+    {
+        var tenantName = $"{payment.Tenant?.FirstName} {payment.Tenant?.LastName}".Trim();
+        if (tenantName.Length == 0) tenantName = "the tenant";
+        var outcome = PaymentAttemptOutcome.Describe(status, resultCode, attempt?.CreatedAt ?? DateTime.UtcNow, DateTime.UtcNow, receipt);
+        var notice = PaymentNoticeText.Build(outcome, amount, $"House {payment.House?.HouseNumber}", tenantName);
+        if (notice == null) return Task.CompletedTask;
+        return new PaymentOutcomeNotifier(_context, _notificationService, _emailService, _logger)
+            .NotifyAsync(payment.TenantId, attempt?.InitiatedByUserId, notice, "Payment", payment.Id);
     }
 
     public async Task<STKQueryResponse> QueryPaymentStatusAsync(string checkoutRequestId)

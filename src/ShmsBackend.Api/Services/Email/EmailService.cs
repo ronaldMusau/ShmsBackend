@@ -578,6 +578,21 @@ public class EmailService : IEmailService
         await SendEmail(toEmail, $"{subject} — {ticketNumber}", WrapInLayout($"{subject} — {ticketNumber}", inner));
     }
 
+    public async Task<bool> SendPaymentOutcomeEmailAsync(string toEmail, string firstName, string subject, string message)
+    {
+        // Always sent: a payment outcome is never switched off by notification preferences.
+        SetPalette(await ResolveEmailPaletteAsync(null, false));
+        SetCompanyContext(await GetOrCreateCompanySettingsAsync());
+        _logger.LogInformation("Sending payment outcome email '{Subject}' to: {Email}", subject, toEmail);
+        var inner = $@"
+{H2($"Hello {firstName},")}
+{Para(System.Net.WebUtility.HtmlEncode(message))}
+{Para("Open the Romah Estates portal to see the details.")}
+{Divider()}
+{SmallNote("This is an automated message from the Romah Estates Smart Housing Management System.")}";
+        return await SendEmail(toEmail, $"Romah Estates - {subject}", WrapInLayout(subject, inner));
+    }
+
     public async Task SendComplaintEscalatedAgentEmailAsync(string toEmail, string firstName, string ticketNumber, string? userId = null, bool isPortalUser = false)
     {
         if (!await ShouldSendEmailAsync(userId, isPortalUser, "Complaints")) return;
