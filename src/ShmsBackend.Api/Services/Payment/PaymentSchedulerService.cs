@@ -192,10 +192,12 @@ public class PaymentSchedulerService : BackgroundService
 
         // ProcessedAt and RequestedDistributionAmount are deliberately left untouched: no callback was
         // received, so M-Pesa's real one may still arrive and must be applied (see ProcessCallbackAsync).
+        // "Unconfirmed", not "Failed": M-Pesa has not said the payment failed, so the customer may still have paid.
+        // The reconciliation check asks M-Pesa for the real answer; until then no second prompt is allowed.
         foreach (var attempt in stuckAttempts)
         {
-            attempt.AttemptStatus = "Failed";
-            attempt.ResultDesc = "Timed out — no callback received";
+            attempt.AttemptStatus = AttemptStatuses.Unconfirmed;
+            attempt.ResultDesc = "Still confirming with M-Pesa (no callback yet)";
         }
 
         if (stuckAttempts.Count > 0)

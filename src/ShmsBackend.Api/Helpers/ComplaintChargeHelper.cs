@@ -33,11 +33,22 @@ public static class ComplaintChargeHelper
         if (string.IsNullOrWhiteSpace(phone))
             return (null, "A phone number is required.");
 
+        // One prompt at a time per complaint. The lock makes the check and the new attempt one step, so a double click or a
+        // second staff member cannot send two prompts. The charge is re-read inside the lock in case it was just paid.
+        using var chargeLock = await TenantPaymentLock.AcquireAsync(complaint.Id);
+        await ctx.Entry(complaint).ReloadAsync();
+        if (!IsChargeOutstanding(complaint))
+            return (null, "There is no outstanding charge on this complaint.");
+
+        // A prompt M-Pesa has not finally answered blocks a new one, including one a screen gave up waiting on:
+        // the payer may still pay it, and a second prompt would charge them twice.
+        var openSince = DateTime.UtcNow - AttemptStatuses.OpenWindow;
         var inFlight = await ctx.ComplaintCheckoutAttempts
-            .AnyAsync(a => a.ComplaintId == complaint.Id && a.AttemptStatus == "Processing" && a.ProcessedAt == null
-                           && a.CreatedAt > DateTime.UtcNow.AddMinutes(-3));
+            .AnyAsync(a => a.ComplaintId == complaint.Id
+                           && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed || a.AttemptStatus == AttemptStatuses.PaidAtMpesa)
+                           && a.ProcessedAt == null && a.CreatedAt > openSince);
         if (inFlight)
-            return (null, "A payment is already being processed for this complaint. Please wait a moment or check the phone.");
+            return (null, "A payment for this complaint is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved.");
 
         var amount = complaint.BillableAmount!.Value;
         var serviceCharge = await ServiceChargeLookup.ForRentAsync(ctx, amount);

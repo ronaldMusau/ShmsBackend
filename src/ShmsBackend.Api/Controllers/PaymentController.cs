@@ -75,11 +75,15 @@ public class PaymentController : ControllerBase
                     return StatusCode(403, new { success = false, message = "You are not authorized to initiate payments for this flat." });
             }
 
+            var openSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow;
             var existingProcessing = await _context.PaymentCheckoutAttempts
-                .Where(a => a.AttemptStatus == "Processing" && a.ProcessedAt == null && a.Payment!.TenantId == dto.TenantId && !a.Payment.IsDeleted)
+                .Where(a => (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing
+                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed
+                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
+                         && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == dto.TenantId && !a.Payment.IsDeleted)
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
-                return BadRequest(new { success = false, message = "A payment is already being processed for this tenant. Please wait a moment or check their phone." });
+                return BadRequest(new { success = false, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
 
             // Once a vacate is approved, at most what's still owed through the vacate month can be paid.
             var activeVacate = await _paymentService.GetActiveApprovedVacateRequestAsync(dto.TenantId);
@@ -246,12 +250,12 @@ public class PaymentController : ControllerBase
             if (!allowed) return Forbid();
         }
 
-        if (attempt.AttemptStatus == "Processing")
+        if (attempt.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing)
         {
-            attempt.AttemptStatus = "Failed";
-            attempt.ResultDesc = "Timed out — client gave up waiting";
-            attempt.RetryCount++;
-            // ProcessedAt stays null — reserved for a real M-Pesa callback, which may still arrive.
+            // The screen stopped waiting. That is NOT a failure: M-Pesa has not answered and the customer may still pay.
+            attempt.AttemptStatus = ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed;
+            attempt.ResultDesc = "Still confirming with M-Pesa (the screen stopped waiting)";
+            // ProcessedAt stays null — reserved for a real M-Pesa answer, which may still arrive.
             await _context.SaveChangesAsync();
         }
 
@@ -279,11 +283,15 @@ public class PaymentController : ControllerBase
 
             // Checked before the row is reset below — clearing CheckoutRequestId/RequestedDistributionAmount under a
             // push that's still in flight would misroute its callback.
+            var openSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow;
             var existingProcessing = await _context.PaymentCheckoutAttempts
-                .Where(a => a.AttemptStatus == "Processing" && a.ProcessedAt == null && a.Payment!.TenantId == payment.TenantId && !a.Payment.IsDeleted)
+                .Where(a => (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing
+                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed
+                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
+                         && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == payment.TenantId && !a.Payment.IsDeleted)
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
-                return BadRequest(new { success = false, message = "A payment is already being processed for this tenant. Please wait a moment or check their phone." });
+                return BadRequest(new { success = false, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
 
             var activeVacate = await _paymentService.GetActiveApprovedVacateRequestAsync(payment.TenantId);
             if (activeVacate != null

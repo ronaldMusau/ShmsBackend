@@ -378,7 +378,8 @@ public class PaymentService : IPaymentService
         // A non-Processing status with no ProcessedAt means a timeout (scheduler sweep or client give-up)
         // already told the user this attempt failed, without M-Pesa ever having answered.
         var wasTimeoutMarked = checkoutAttempt != null
-            && (checkoutAttempt.AttemptStatus == "Failed" || checkoutAttempt.AttemptStatus == "Cancelled");
+            && (checkoutAttempt.AttemptStatus == "Failed" || checkoutAttempt.AttemptStatus == "Cancelled"
+                || checkoutAttempt.AttemptStatus == AttemptStatuses.Unconfirmed || checkoutAttempt.AttemptStatus == AttemptStatuses.PaidAtMpesa);
 
         // ── Complaint Charge Branch (tenant-billed complaint paid by tenant or on their behalf) ──
         if (checkoutAttempt == null)

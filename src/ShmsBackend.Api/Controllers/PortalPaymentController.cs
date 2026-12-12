@@ -206,11 +206,17 @@ public class PortalPaymentController : ControllerBase
             if (payingTenant != null && TenantAccessHelper.IsReadOnlyUntilMoveIn(payingTenant))
                 return BadRequest(new { success = false, message = "Your account is read-only until your move-in month arrives." });
 
+            // Any prompt M-Pesa has not finally answered blocks a new one, including ones our screens gave up waiting on:
+            // the customer may still pay the first prompt, and a second one would charge them twice.
+            var openSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow;
             var existingProcessing = await _context.PaymentCheckoutAttempts
-                .Where(a => a.AttemptStatus == "Processing" && a.ProcessedAt == null && a.Payment!.TenantId == userId && !a.Payment.IsDeleted)
+                .Where(a => (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing
+                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed
+                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
+                         && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == userId && !a.Payment.IsDeleted)
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
-                return BadRequest(new { success = false, message = "A payment is already being processed. Please wait a moment or check your phone." });
+                return BadRequest(new { success = false, message = "A payment is still being confirmed with M-Pesa. Please do not pay again. We will notify you as soon as it is confirmed." });
 
             // Once a vacate is approved, the tenant can pay at most what's still owed through the vacate month.
             var activeVacate = await _paymentService.GetActiveApprovedVacateRequestAsync(userId);
@@ -347,12 +353,13 @@ public class PortalPaymentController : ControllerBase
         if (attempt.Payment == null || attempt.Payment.TenantId != userId)
             return StatusCode(403, new { success = false, message = "You do not have permission to update this payment." });
 
-        if (attempt.AttemptStatus == "Processing")
+        if (attempt.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing)
         {
-            attempt.AttemptStatus = "Failed";
-            attempt.ResultDesc = "Timed out — client gave up waiting";
-            attempt.RetryCount++;
-            // ProcessedAt stays null — reserved for a real M-Pesa callback, which may still arrive.
+            // The screen stopped waiting. That is NOT a failure: M-Pesa has not answered and the customer may still pay.
+            // "Unconfirmed" keeps the block on a second prompt until M-Pesa gives its final answer.
+            attempt.AttemptStatus = ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed;
+            attempt.ResultDesc = "Still confirming with M-Pesa (the screen stopped waiting)";
+            // ProcessedAt stays null — reserved for a real M-Pesa answer, which may still arrive.
             await _context.SaveChangesAsync();
         }
 

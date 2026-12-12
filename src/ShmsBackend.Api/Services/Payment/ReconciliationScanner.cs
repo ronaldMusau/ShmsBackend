@@ -94,7 +94,9 @@ public class ReconciliationScanner
             var age = now - a.CreatedAt;
             if (a.Status == "Processing" && age > StuckAfter)
                 issues.Add(new ReconciliationController.Issue("StuckPrompt", "Medium", a.Source, a.Checkout, null, "The payment prompt is still waiting for a result after more than 10 minutes.", a.CreatedAt, a.PaymentId, a.Checkout));
-            else if (a.Status == "Failed" && a.ProcessedAt == null && (a.Desc ?? "").StartsWith("Timed out", StringComparison.OrdinalIgnoreCase) && age > StuckAfter)
+            else if (a.ProcessedAt == null && age > StuckAfter
+                     && (a.Status == AttemptStatuses.Unconfirmed
+                         || (a.Status == "Failed" && (a.Desc ?? "").StartsWith("Timed out", StringComparison.OrdinalIgnoreCase))))
             {
                 // M-Pesa can only be asked about recent prompts; older ones are counted but not listed one by one.
                 if (age <= LookupWindow)

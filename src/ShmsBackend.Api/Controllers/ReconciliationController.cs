@@ -285,7 +285,7 @@ public class ReconciliationController : ControllerBase, Microsoft.AspNetCore.Mvc
         {
             var pay = rentAttempt.Payment;
             var waiting = await _db.PaymentCheckoutAttempts.IgnoreQueryFilters()
-                .AnyAsync(a => a.PaymentId == pay.Id && a.CheckoutRequestId != cid && a.AttemptStatus == "Processing" && a.CreatedAt > DateTime.UtcNow.AddMinutes(-5));
+                .AnyAsync(a => a.PaymentId == pay.Id && a.CheckoutRequestId != cid && (a.AttemptStatus == "Processing" || a.AttemptStatus == "Unconfirmed") && a.CreatedAt > DateTime.UtcNow.AddMinutes(-5));
             if (waiting) return BadRequest(new { success = false, message = "A newer prompt on this payment is still waiting for a PIN. Try again in a few minutes." });
             var charge = rentAttempt.ServiceChargeAmount ?? 0m;
             pay.CheckoutRequestId = cid;

@@ -641,10 +641,11 @@ public class ComplaintController : ControllerBase
     {
         var attempt = await _context.ComplaintCheckoutAttempts.FirstOrDefaultAsync(a => a.CheckoutRequestId == checkoutRequestId);
         if (attempt == null) return NotFound(new { success = false, message = "Checkout attempt not found." });
-        if (attempt.ProcessedAt == null && attempt.AttemptStatus == "Processing")
+        if (attempt.ProcessedAt == null && attempt.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing)
         {
-            attempt.AttemptStatus = "Failed";
-            attempt.ResultDesc = "Timed out — no callback received";
+            // The screen stopped waiting. That is NOT a failure: M-Pesa has not answered and the payer may still have paid.
+            attempt.AttemptStatus = ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed;
+            attempt.ResultDesc = "Still confirming with M-Pesa (the screen stopped waiting)";
             await _context.SaveChangesAsync();
         }
         return Ok(new { success = true, attemptStatus = attempt.AttemptStatus });
