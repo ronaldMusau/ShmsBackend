@@ -142,4 +142,14 @@ public class PaymentOutcomeNotifierTests
         email.Verify(e => e.SendPaymentOutcomeEmailAsync("jane@example.com", "Jane", It.IsAny<string>(), It.IsAny<string>()), Times.Once); // email still went
         email.Verify(e => e.SendPaymentOutcomeEmailAsync("sec@example.com", "Sam", It.IsAny<string>(), It.IsAny<string>()), Times.Once);  // and so did the staff member's
     }
+
+    [Fact]
+    public void Staff_notice_gives_the_real_reason_about_the_tenant()
+    {
+        var cancelled = PaymentAttemptOutcome.Describe(AttemptStatuses.Cancelled, "1032", DateTime.UtcNow, DateTime.UtcNow);
+        var n = PaymentNoticeText.Build(cancelled, 1m, "House TEST-A", "Jane Wanjiru")!;
+        n.StaffMessage.Should().Be("Jane Wanjiru: The tenant cancelled the prompt. No money was taken. (House TEST-A)");
+        n.TenantMessage.Should().StartWith("You cancelled the prompt");
+        n.SendEmail.Should().BeFalse();
+    }
 }

@@ -1165,91 +1165,132 @@ public class PaymentService : IPaymentService
                 && (t.TenantStatus == TenantStatus.Active || t.TenantStatus == TenantStatus.Pending))
             .ToListAsync();
 
+        var nowYm = new RentMonthPlan.YearMonth(now.Year, now.Month);
+        var addedLate = new List<string>();
+
         foreach (var tenant in tenants)
         {
             try
             {
                 // An initial-payment row counts: its rent portion already covers the move-in month.
-                var exists = await _context.Payments.AnyAsync(p =>
-                    p.TenantId == tenant.Id &&
-                    p.Month == now.Month &&
-                    p.Year == now.Year &&
-                    p.TenancyCycle == tenant.TenancyCycle &&
-                    p.HouseId == tenant.HouseId &&
-                    !p.IsDeleted);
-
-                if (exists) continue;
+                var rowsOnHouse = await _context.Payments
+                    .Where(p => p.TenantId == tenant.Id && p.TenancyCycle == tenant.TenancyCycle
+                        && p.HouseId == tenant.HouseId && !p.IsDeleted)
+                    .Select(p => new { p.Year, p.Month })
+                    .ToListAsync();
+                var existing = rowsOnHouse.Select(r => new RentMonthPlan.YearMonth(r.Year, r.Month)).ToList();
+                RentMonthPlan.YearMonth? firstRow = existing.Count == 0 ? null : existing.MinBy(e => e.Index);
 
                 var activeVacate = await _context.VacateRequests.FirstOrDefaultAsync(r =>
                     r.TenantId == tenant.Id && !r.IsDeleted
                     && r.Status != "Closed" && r.Status != "Cancelled");
-                if (activeVacate != null)
-                {
-                    bool isAfterVacateMonth = activeVacate.VacateYear < now.Year || (activeVacate.VacateYear == now.Year && activeVacate.VacateMonth < now.Month);
-                    bool isVacateMonthItself = activeVacate.VacateYear == now.Year && activeVacate.VacateMonth == now.Month;
-                    if (isAfterVacateMonth) continue;
-                    if (isVacateMonthItself && activeVacate.SitDeposit) continue;
-                }
 
-                if (tenant.LeaseStartMonth.HasValue && tenant.LeaseStartYear.HasValue)
-                {
-                    bool isBeforeLeaseStart = now.Year < tenant.LeaseStartYear.Value
-                        || (now.Year == tenant.LeaseStartYear.Value && now.Month < tenant.LeaseStartMonth.Value);
-                    if (isBeforeLeaseStart) continue;
-                }
+                RentMonthPlan.YearMonth? lease = tenant.LeaseStartMonth.HasValue && tenant.LeaseStartYear.HasValue
+                    ? new RentMonthPlan.YearMonth(tenant.LeaseStartYear.Value, tenant.LeaseStartMonth.Value) : null;
+                RentMonthPlan.YearMonth? vacate = activeVacate == null ? null
+                    : new RentMonthPlan.YearMonth(activeVacate.VacateYear, activeVacate.VacateMonth);
+
+                var months = RentMonthPlan.MonthsToCreate(nowYm, lease, firstRow, existing, vacate, activeVacate?.SitDeposit ?? false);
+                if (months.Count == 0) continue;
 
                 var house = tenant.House!;
                 var flat = house.Flat!;
-                var rentDueDay = Math.Min(flat.RentDueDay, DateTime.DaysInMonth(now.Year, now.Month));
-                var dueDate = new DateTime(now.Year, now.Month, rentDueDay);
 
-                var totalDue = house.RentFee;
-                var creditApplied = 0m;
-
-                var existingCredit = await GetRemainingCreditAsync(tenant.Id);
-                if (existingCredit > 0)
+                foreach (var ym in months)
                 {
-                    creditApplied = Math.Min(existingCredit, totalDue);
+                    var late = ym.Index < nowYm.Index;
+                    var rentDueDay = Math.Min(flat.RentDueDay, DateTime.DaysInMonth(ym.Year, ym.Month));
+                    var dueDate = new DateTime(ym.Year, ym.Month, rentDueDay);
+
+                    var totalDue = house.RentFee;
+                    var creditApplied = 0m;
+
+                    // Read after the previous month was saved, so one credit is never spent twice.
+                    var existingCredit = await GetRemainingCreditAsync(tenant.Id);
+                    if (existingCredit > 0)
+                    {
+                        creditApplied = Math.Min(existingCredit, totalDue);
+                    }
+
+                    var payment = new PaymentRecord
+                    {
+                        Id = Guid.NewGuid(),
+                        TenantId = tenant.Id,
+                        HouseId = house.Id,
+                        FlatId = flat.Id,
+                        LandlordId = flat.LandlordId,
+                        Amount = totalDue,
+                        AmountPaid = creditApplied,
+                        Balance = totalDue - creditApplied,
+                        RentAmount = house.RentFee,
+                        ServiceChargeAmount = 0m,
+                        CreditApplied = creditApplied > 0 ? creditApplied : null,
+                        PaymentStatus = creditApplied >= totalDue
+                            ? PaymentTransactionStatus.Paid
+                            : creditApplied > 0
+                                ? PaymentTransactionStatus.PartiallyPaid
+                                : PaymentTransactionStatus.Pending,
+                        PaymentType = PaymentType.Rent,
+                        PhoneNumber = tenant.PhoneNumber,
+                        DueDate = dueDate,
+                        Month = ym.Month,
+                        Year = ym.Year,
+                        TenancyCycle = tenant.TenancyCycle,
+                        Description = late ? $"Monthly rent - {ym} (added late)" : $"Monthly rent - {ym}",
+                        CreatedAt = DateTime.UtcNow,
+                        UpdatedAt = DateTime.UtcNow
+                    };
+
+                    await _context.Payments.AddAsync(payment);
+                    await _context.SaveChangesAsync();
+                    if (late) addedLate.Add($"{tenant.FirstName} {tenant.LastName} (House {house.HouseNumber}): {ym}");
                 }
-
-                var payment = new PaymentRecord
-                {
-                    Id = Guid.NewGuid(),
-                    TenantId = tenant.Id,
-                    HouseId = house.Id,
-                    FlatId = flat.Id,
-                    LandlordId = flat.LandlordId,
-                    Amount = totalDue,
-                    AmountPaid = creditApplied,
-                    Balance = totalDue - creditApplied,
-                    RentAmount = house.RentFee,
-                    ServiceChargeAmount = 0m,
-                    CreditApplied = creditApplied > 0 ? creditApplied : null,
-                    PaymentStatus = creditApplied >= totalDue
-                        ? PaymentTransactionStatus.Paid
-                        : creditApplied > 0
-                            ? PaymentTransactionStatus.PartiallyPaid
-                            : PaymentTransactionStatus.Pending,
-                    PaymentType = PaymentType.Rent,
-                    PhoneNumber = tenant.PhoneNumber,
-                    DueDate = dueDate,
-                    Month = now.Month,
-                    Year = now.Year,
-                    TenancyCycle = tenant.TenancyCycle,
-                    Description = $"Monthly rent - {now:MMMM yyyy}",
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
-                };
-
-                await _context.Payments.AddAsync(payment);
             }
             catch (Exception ex)
             {
                 _logger.LogError(ex, "Failed to generate payment for tenant {TenantId}", tenant.Id);
+                // Drop anything unsaved for this tenant so it cannot be written under the next one.
+                foreach (var e in _context.ChangeTracker.Entries<PaymentRecord>().Where(e => e.State == EntityState.Added).ToList())
+                    e.State = EntityState.Detached;
             }
         }
 
         await _context.SaveChangesAsync();
+
+        if (addedLate.Count > 0)
+        {
+            _logger.LogWarning("Added {Count} missing rent rows: {Rows}", addedLate.Count, string.Join("; ", addedLate));
+            try
+            {
+                await _notificationService.SendToRolesAsync(
+                    new[] { NotificationAudience.SuperAdmin, NotificationAudience.Admin, NotificationAudience.Manager, NotificationAudience.Accountant },
+                    MissingMonthsNotice(addedLate),
+                    "payment");
+            }
+            catch (Exception ex) { _logger.LogError(ex, "Failed to notify staff about added rent months"); }
+        }
+    }
+
+    /// <summary>
+    /// The staff notice about back-filled months. Notifications hold at most 500 characters, so it names as many
+    /// rows as fit and counts the rest; the full list is in the API log.
+    /// </summary>
+    public static string MissingMonthsNotice(IReadOnlyList<string> rows)
+    {
+        const int Max = 500;
+        var head = $"{rows.Count} missing rent month{(rows.Count == 1 ? "" : "s")} added: ";
+        var tail = ". Find them under Rent Payments with status Pending, marked \"added late\". They turn overdue after 24 hours if unpaid.";
+        var shown = new List<string>();
+        foreach (var r in rows)
+        {
+            var more = rows.Count - shown.Count - 1;
+            var candidate = head + string.Join("; ", shown.Append(r)) + (more > 0 ? $"; and {more} more" : "") + tail;
+            if (candidate.Length > Max) break;
+            shown.Add(r);
+        }
+        var rest = rows.Count - shown.Count;
+        var text = head + string.Join("; ", shown) + (rest > 0 ? (shown.Count > 0 ? "; and " : "") + $"{rest} more" : "") + tail;
+        return text.Length <= Max ? text : text[..Max];
     }
 
     private async Task<decimal> GetRemainingCreditAsync(Guid tenantId)
@@ -1376,6 +1417,7 @@ public class PaymentService : IPaymentService
     public async Task CheckOverduePaymentsAsync()
     {
         var overdueThreshold = DateTime.UtcNow.AddDays(-3);
+        var graceCutoff = DateTime.UtcNow.AddHours(-24);
         _logger.LogInformation("Checking overdue payments, threshold: {Threshold}", overdueThreshold);
 
         var overduePayments = (await _context.Payments
@@ -1384,6 +1426,9 @@ public class PaymentService : IPaymentService
             .ThenInclude(h => h!.Flat)
             .Where(p => (p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid) &&
                         p.DueDate < overdueThreshold &&
+                        // A row added less than 24 hours ago (e.g. a missed month filled in late) gets a day's grace
+                        // before overdue notices, so staff can review or delete it first.
+                        p.CreatedAt < graceCutoff &&
                         !p.IsDeleted)
             .ToListAsync())
             .Where(p => p.Tenant != null && p.TenancyCycle == p.Tenant.TenancyCycle)

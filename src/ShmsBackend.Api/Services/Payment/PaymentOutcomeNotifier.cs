@@ -48,7 +48,8 @@ public static class PaymentNoticeText
                 return new PaymentNotice(
                     $"Payment did not go through - {label}",
                     $"{outcome.Message} ({label})",
-                    $"The payment for {tenantName} did not go through. No money was taken. ({label})",
+                    // Staff get the real reason, worded about the tenant (the same words as their payment screen).
+                    $"{tenantName}: {PaymentAttemptOutcome.ForStaff(outcome).Message} ({label})",
                     SendEmail: false);
 
             default:
