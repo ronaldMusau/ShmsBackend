@@ -439,8 +439,9 @@ public class PaymentService : IPaymentService
                     });
                     await _context.SaveChangesAsync();
 
-                    try { await _notificationService.SendToUserAsync(cmp.TenantId.ToString(), $"Your payment of KES {complaintAttempt.Amount:N2} for complaint {cmp.TicketNumber} has been received.", "property", "Complaint", cmp.Id.ToString()); }
-                    catch (Exception ex) { _logger.LogError(ex, "Failed to notify tenant of complaint charge payment"); }
+                    await NotifyOutcomeAsync(cmp.TenantId, complaintAttempt.PaidBy == "Management" ? complaintAttempt.InitiatedByAdminId : null,
+                        AttemptStatuses.Success, "0", complaintAttempt.CreatedAt, details.MpesaReceiptNumber, complaintAttempt.Amount,
+                        $"Complaint {cmp.TicketNumber}", "Complaint", cmp.Id);
                     try
                     {
                         await _notificationService.SendToRolesAsync(
@@ -466,11 +467,10 @@ public class PaymentService : IPaymentService
                     complaintAttempt.RetryCount++;
                     await _context.SaveChangesAsync();
 
-                    if (complaintAttempt.PaidBy == "Tenant")
-                    {
-                        try { await _notificationService.SendToUserAsync(cmp.TenantId.ToString(), $"Your payment for complaint {cmp.TicketNumber} failed: {mappedDesc}. Please try again.", "property", "Complaint", cmp.Id.ToString()); }
-                        catch (Exception ex) { _logger.LogError(ex, "Failed to notify tenant of complaint charge failure"); }
-                    }
+                    // Tenant and, when management paid on their behalf, the staff member are both told what M-Pesa said.
+                    await NotifyOutcomeAsync(cmp.TenantId, complaintAttempt.PaidBy == "Management" ? complaintAttempt.InitiatedByAdminId : null,
+                        AttemptStatuses.Failed, details.ResultCode.ToString(), complaintAttempt.CreatedAt, null, null,
+                        $"Complaint {cmp.TicketNumber}", "Complaint", cmp.Id);
                 }
                 return;
             }
@@ -581,8 +581,8 @@ public class PaymentService : IPaymentService
 
                     if (vacateTenant != null)
                     {
-                        try { await _notificationService.SendToUserAsync(settlement.TenantId.ToString(), $"Your vacate settlement payment for house {vacateHouseNumber} has been received.", "property"); }
-                        catch (Exception ex) { _logger.LogError(ex, "Failed to notify tenant of vacate settlement payment"); }
+                        await NotifyOutcomeAsync(settlement.TenantId, vacateAttempt.InitiatedByUserId, AttemptStatuses.Success, "0",
+                            vacateAttempt.CreatedAt, details.MpesaReceiptNumber, settlement.Amount, $"House {vacateHouseNumber} vacate settlement", null, null);
 
                         try { await _emailService.SendVacateSettlementPaidTenantEmailAsync(vacateTenant.Email, vacateTenant.FirstName, vacateHouseNumber, vacateTenant.Id.ToString(), true); }
                         catch (Exception ex) { _logger.LogError(ex, "Failed to send vacate settlement paid email to tenant"); }
@@ -621,8 +621,8 @@ public class PaymentService : IPaymentService
                         : await _context.Tenants.FirstOrDefaultAsync(t => t.Id == settlement.TenantId);
                     if (vacateTenant != null)
                     {
-                        try { await _notificationService.SendToUserAsync(settlement.TenantId.ToString(), $"Your vacate settlement payment failed: {mappedDesc}. Please try again from the tenant portal.", "property"); }
-                        catch (Exception ex) { _logger.LogError(ex, "Failed to notify tenant of vacate settlement payment failure"); }
+                        await NotifyOutcomeAsync(settlement.TenantId, vacateAttempt.InitiatedByUserId, AttemptStatuses.Failed, details.ResultCode.ToString(),
+                            vacateAttempt.CreatedAt, null, null, "Vacate settlement", null, null);
                     }
                 }
 
@@ -673,6 +673,26 @@ public class PaymentService : IPaymentService
             {
                 checkoutAttempt.ProcessedAt = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
+            }
+
+            // The tenant paid twice for the same bill. Tell them now, in app, push and email, so they do not pay a third time.
+            try
+            {
+                var dupNet = details.Amount.HasValue ? details.Amount.Value - (checkoutAttempt?.ServiceChargeAmount ?? 0m) : 0m;
+                var dupMoney = dupNet > 0 ? $"KES {dupNet:N2} " : string.Empty;
+                var dupReceipt = string.IsNullOrWhiteSpace(details.MpesaReceiptNumber) ? string.Empty : $" Receipt {details.MpesaReceiptNumber}.";
+                var dupName = $"{payment.Tenant?.FirstName} {payment.Tenant?.LastName}".Trim();
+                var dupLabel = $"House {payment.House?.HouseNumber}";
+                var dupNotice = new PaymentNotice(
+                    $"Second payment received - {dupLabel}",
+                    $"A second payment of {dupMoney}reached us for a bill that was already paid ({dupLabel}).{dupReceipt} Our team is checking it and will contact you. Please do not pay again.",
+                    $"A second payment of {dupMoney}arrived for {dupName}'s bill that was already paid ({dupLabel}).{dupReceipt} The accountants have been alerted. Do not send another prompt.");
+                await new PaymentOutcomeNotifier(_context, _notificationService, _emailService, _logger)
+                    .NotifyAsync(payment.TenantId, checkoutAttempt?.InitiatedByUserId, dupNotice, "Payment", payment.Id);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Failed to tell the tenant about the duplicate charge");
             }
             return;
         }
@@ -934,7 +954,7 @@ public class PaymentService : IPaymentService
             }
 
             // Forced (preference-bypassing) in-app, push and email to the tenant, and to the staff member who started a pay-on-behalf.
-            await NotifyAttemptOutcomeAsync(payment, checkoutAttempt, AttemptStatuses.Success, "0", details.MpesaReceiptNumber, details.Amount);
+            await NotifyAttemptOutcomeAsync(payment, checkoutAttempt, AttemptStatuses.Success, "0", details.MpesaReceiptNumber, netCollected);
 
             try
             {
@@ -942,14 +962,14 @@ public class PaymentService : IPaymentService
                     new[] { NotificationAudience.SuperAdmin, NotificationAudience.Admin,
                             NotificationAudience.Secretary, NotificationAudience.Manager,
                             NotificationAudience.Accountant },
-                    $"Payment received: KES {details.Amount:N2} from {payment.Tenant?.FirstName} {payment.Tenant?.LastName} — Receipt {details.MpesaReceiptNumber}",
+                    $"Payment received: KES {netCollected:N2} from {payment.Tenant?.FirstName} {payment.Tenant?.LastName} — Receipt {details.MpesaReceiptNumber}",
                     "payment");
 
                 if (payment.LandlordId.HasValue)
                 {
                     await _notificationService.SendToUserAsync(
                         payment.LandlordId.Value.ToString(),
-                        $"Rent payment of KES {details.Amount:N2} received for House {payment.House?.HouseNumber}. Receipt: {details.MpesaReceiptNumber}",
+                        $"Rent payment of KES {netCollected:N2} received for House {payment.House?.HouseNumber}. Receipt: {details.MpesaReceiptNumber}",
                         "payment");
                 }
             }
@@ -1013,6 +1033,28 @@ public class PaymentService : IPaymentService
         // Unconditional final save for this method — covers the OccupancyStatus=Occupied write above
         // regardless of which branch (initial payment / partial / cancelled / failed) actually ran.
         await _cacheHelper.InvalidatePublicListingsCacheAsync();
+    }
+
+    /// <summary>Tells the tenant (and the staff member who started it) how a complaint-charge or vacate prompt ended: in-app, push and email, ignoring preferences.</summary>
+    private async Task NotifyOutcomeAsync(Guid tenantId, Guid? staffUserId, string status, string? resultCode, DateTime created,
+        string? receipt, decimal? amount, string label, string? entityType, Guid? entityId)
+    {
+        try
+        {
+            var t = await _context.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == tenantId)
+                .Select(x => new { x.FirstName, x.LastName }).FirstOrDefaultAsync();
+            var name = $"{t?.FirstName} {t?.LastName}".Trim();
+            if (name.Length == 0) name = "the tenant";
+            var outcome = PaymentAttemptOutcome.Describe(status, resultCode, created, DateTime.UtcNow, receipt);
+            var notice = PaymentNoticeText.Build(outcome, amount, label, name);
+            if (notice == null) return;
+            await new PaymentOutcomeNotifier(_context, _notificationService, _emailService, _logger)
+                .NotifyAsync(tenantId, staffUserId, notice, entityType, entityId);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not send the payment notice for tenant {TenantId}", tenantId);
+        }
     }
 
     /// <summary>

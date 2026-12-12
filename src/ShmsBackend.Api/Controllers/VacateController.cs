@@ -1873,7 +1873,8 @@ public class VacateController : ControllerBase
             VacateSettlementId = settlementId,
             ServiceChargeAmount = settlementServiceCharge,
             CheckoutRequestId = stkResponse.CheckoutRequestID,
-            AttemptStatus = "Processing"
+            AttemptStatus = "Processing",
+            InitiatedByUserId = callerRole == "Tenant" ? null : GetCallerId()
         });
         await _context.SaveChangesAsync();
 

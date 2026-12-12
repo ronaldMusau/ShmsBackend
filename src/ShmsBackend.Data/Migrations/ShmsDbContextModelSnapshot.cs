@@ -2867,6 +2867,9 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<Guid?>("InitiatedByUserId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<string>("MpesaReceiptNumber")
                         .HasColumnType("nvarchar(max)");
 

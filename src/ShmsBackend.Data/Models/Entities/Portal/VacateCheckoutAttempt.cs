@@ -13,6 +13,8 @@ public class VacateCheckoutAttempt
     public string? ResultCode { get; set; }
     public string? ResultDesc { get; set; }
     public int RetryCount { get; set; }
+    /// <summary>The staff member who sent this prompt on the tenant's behalf. Null when the tenant paid for themselves. Used only to tell that staff member how it ended.</summary>
+    public Guid? InitiatedByUserId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? ProcessedAt { get; set; }
 }
