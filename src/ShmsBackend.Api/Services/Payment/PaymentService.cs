@@ -372,9 +372,20 @@ public class PaymentService : IPaymentService
         // (timeout paths mark AttemptStatus "Failed" but leave it null), so it's the genuine-duplicate signal.
         if (checkoutAttempt != null && checkoutAttempt.ProcessedAt != null)
         {
+            // A payment recorded before its callback arrived (automatically, receipt to follow) only gets its receipt here.
+            if (details.IsSuccess && await ConfirmedPaymentRecorder.AttachLateReceiptAsync(_context, checkoutRequestId, details.MpesaReceiptNumber))
+            {
+                _logger.LogInformation("Receipt {Receipt} attached to already-recorded prompt {CheckoutRequestId}", details.MpesaReceiptNumber, checkoutRequestId);
+                return;
+            }
             _logger.LogWarning("Duplicate callback received for already-processed CheckoutRequestId: {CheckoutRequestId} — ignoring.", checkoutRequestId);
             return;
         }
+
+        // A callback the app built itself after M-Pesa confirmed the payment (Reconciliation or the automatic check)
+        // is expected to arrive after a timeout: it must not raise "possible duplicate" warnings.
+        var recordedByUs = ConfirmedPaymentRecorder.IsRecordedByUs(details.ResultDescription);
+        var receiptText = string.IsNullOrWhiteSpace(details.MpesaReceiptNumber) ? "to follow" : details.MpesaReceiptNumber;
 
         // A non-Processing status with no ProcessedAt means a timeout (scheduler sweep or client give-up)
         // already told the user this attempt failed, without M-Pesa ever having answered.
@@ -393,6 +404,8 @@ public class PaymentService : IPaymentService
             {
                 if (complaintAttempt.ProcessedAt != null)
                 {
+                    if (details.IsSuccess && await ConfirmedPaymentRecorder.AttachLateReceiptAsync(_context, checkoutRequestId, details.MpesaReceiptNumber))
+                        return;
                     _logger.LogWarning("Duplicate callback for already-processed complaint CheckoutRequestId: {CheckoutRequestId} — ignoring.", checkoutRequestId);
                     return;
                 }
@@ -434,7 +447,7 @@ public class PaymentService : IPaymentService
                         ToStatus = cmp.Status,
                         ChangedByTenantId = complaintAttempt.PaidBy == "Tenant" ? (Guid?)cmp.TenantId : null,
                         ChangedByAdminId = complaintAttempt.PaidBy == "Management" ? complaintAttempt.InitiatedByAdminId : (Guid?)null,
-                        Notes = $"Complaint charge of KES {complaintAttempt.Amount:N2} paid ({(complaintAttempt.PaidBy == "Tenant" ? "by tenant" : "by management on tenant's behalf")}). Receipt {details.MpesaReceiptNumber}",
+                        Notes = $"Complaint charge of KES {complaintAttempt.Amount:N2} paid ({(complaintAttempt.PaidBy == "Tenant" ? "by tenant" : "by management on tenant's behalf")}). Receipt {receiptText}",
                         ChangedAt = DateTime.UtcNow
                     });
                     await _context.SaveChangesAsync();
@@ -489,6 +502,8 @@ public class PaymentService : IPaymentService
                 // the genuine-duplicate signal; Failed/Cancelled without it means a timeout already fired.
                 if (vacateAttempt.ProcessedAt != null)
                 {
+                    if (details.IsSuccess && await ConfirmedPaymentRecorder.AttachLateReceiptAsync(_context, checkoutRequestId, details.MpesaReceiptNumber))
+                        return;
                     _logger.LogWarning("Duplicate callback received for already-processed vacate CheckoutRequestId: {CheckoutRequestId} — ignoring.", checkoutRequestId);
                     return;
                 }
@@ -562,7 +577,7 @@ public class PaymentService : IPaymentService
                     var vacateHouse = await _context.Houses.FirstOrDefaultAsync(h => h.Id == settlement.HouseId);
                     var vacateHouseNumber = vacateHouse?.HouseNumber ?? "";
 
-                    if (vacateWasTimeoutMarked)
+                    if (vacateWasTimeoutMarked && !recordedByUs)
                     {
                         _logger.LogWarning(
                             "SUCCESS callback for vacate CheckoutRequestId {CheckoutRequestId} arrived after the attempt was already marked timed out — settlement marked paid, flagging for review.",
@@ -910,7 +925,7 @@ public class PaymentService : IPaymentService
             // transaction on this row (e.g. a no-override retry) can't distribute or reward against it.
             payment.RequestedDistributionAmount = null;
 
-            if (wasTimeoutMarked)
+            if (wasTimeoutMarked && !recordedByUs)
             {
                 _logger.LogWarning(
                     "SUCCESS callback for CheckoutRequestId {CheckoutRequestId} on Payment {PaymentId} arrived after the attempt was already marked timed out — payment applied, flagging for review.",
@@ -962,14 +977,14 @@ public class PaymentService : IPaymentService
                     new[] { NotificationAudience.SuperAdmin, NotificationAudience.Admin,
                             NotificationAudience.Secretary, NotificationAudience.Manager,
                             NotificationAudience.Accountant },
-                    $"Payment received: KES {netCollected:N2} from {payment.Tenant?.FirstName} {payment.Tenant?.LastName} — Receipt {details.MpesaReceiptNumber}",
+                    $"Payment received: KES {netCollected:N2} from {payment.Tenant?.FirstName} {payment.Tenant?.LastName} — Receipt {receiptText}",
                     "payment");
 
                 if (payment.LandlordId.HasValue)
                 {
                     await _notificationService.SendToUserAsync(
                         payment.LandlordId.Value.ToString(),
-                        $"Rent payment of KES {netCollected:N2} received for House {payment.House?.HouseNumber}. Receipt: {details.MpesaReceiptNumber}",
+                        $"Rent payment of KES {netCollected:N2} received for House {payment.House?.HouseNumber}. Receipt: {receiptText}",
                         "payment");
                 }
             }

@@ -31,15 +31,16 @@ public class ReconciliationController : ControllerBase, Microsoft.AspNetCore.Mvc
     private readonly IReversalService _reversal;
     private readonly ReconciliationScanner _scanner;
     private readonly IPaymentService _payments;
+    private readonly ConfirmedPaymentRecorder _recorder;
 
-    public ReconciliationController(ShmsDbContext db, IMpesaService mpesa, ISecurityEventService events, INotificationService notify, IReversalService reversal, ReconciliationScanner scanner, IPaymentService payments)
-    { _db = db; _mpesa = mpesa; _events = events; _notify = notify; _reversal = reversal; _scanner = scanner; _payments = payments; }
+    public ReconciliationController(ShmsDbContext db, IMpesaService mpesa, ISecurityEventService events, INotificationService notify, IReversalService reversal, ReconciliationScanner scanner, IPaymentService payments, ConfirmedPaymentRecorder recorder)
+    { _db = db; _mpesa = mpesa; _events = events; _notify = notify; _reversal = reversal; _scanner = scanner; _payments = payments; _recorder = recorder; }
 
     public record Issue(string Type, string Severity, string Source, string Reference, decimal? Amount,
         string Detail, DateTime At, Guid? PaymentId, string? CheckoutRequestId,
         Guid? TenantId = null, string? TenantName = null, string? House = null, string Key = "", bool ReversalPending = false);
 
-    private static readonly string[] IssueTypes = { "PaidNoReceipt", "AmountMismatch", "DuplicateReceipt", "StuckPrompt", "NoResult", "SuccessNotApplied", "PaymentRemoved" };
+    private static readonly string[] IssueTypes = { "PaidNoReceipt", "AmountMismatch", "DuplicateReceipt", "StuckPrompt", "NoResult", "SuccessNotApplied", "PaymentRemoved", "PaidAtMpesa" };
 
     /// <summary>One stable identity per finding, so a finding that has been dealt with stays out of the open list.</summary>
     internal static string KeyOf(string type, string reference, Guid? paymentId, string? checkout) =>
@@ -196,125 +197,15 @@ public class ReconciliationController : ControllerBase, Microsoft.AspNetCore.Mvc
     [EnableRateLimiting("payment")]
     public async Task<IActionResult> Apply([FromBody] ApplyRequest r)
     {
-        var cid = (r.CheckoutRequestId ?? "").Trim();
-        var receipt = (r.ReceiptNumber ?? "").Trim().ToUpperInvariant();
-        if (string.IsNullOrEmpty(cid) || cid.Length > 100 || !cid.All(c => char.IsLetterOrDigit(c) || c is '_' or '-'))
-            return BadRequest(new { success = false, message = "That request id is not valid." });
-        if (!System.Text.RegularExpressions.Regex.IsMatch(receipt, "^[A-Z0-9]{10}$"))
+        if (string.IsNullOrWhiteSpace(r?.ReceiptNumber))
             return BadRequest(new { success = false, message = "The M-Pesa receipt number is 10 letters and digits, for example UKAQG1LYYX." });
-
-        // what was actually prompted, and for which kind of payment
-        decimal expected; string phone = "";
-        PaymentCheckoutAttempt? rentAttempt = null;
-        var rent = await _db.PaymentCheckoutAttempts.IgnoreQueryFilters().Include(a => a.Payment).FirstOrDefaultAsync(a => a.CheckoutRequestId == cid);
-        if (rent != null)
-        {
-            if (rent.AttemptStatus == "Success" || rent.Payment == null) return BadRequest(new { success = false, message = "This prompt is already recorded as paid." });
-            rentAttempt = rent;
-            var p = rent.Payment;
-            // the amount asked for in THIS prompt: stored on the attempt; older prompts did not store it, so the person recording must state it
-            if (rent.RequestedAmount.HasValue) expected = rent.RequestedAmount.Value;
-            else if (r.Amount.HasValue && r.Amount.Value > 0) expected = r.Amount.Value;
-            else return BadRequest(new { success = false, needsAmount = true, message = "This prompt was sent before amounts were kept on it. Enter the amount that was prompted (the KES amount in the M-Pesa message)." });
-            phone = p.PhoneNumber ?? "";
-        }
-        else
-        {
-            var cmp = await _db.ComplaintCheckoutAttempts.FirstOrDefaultAsync(a => a.CheckoutRequestId == cid);
-            if (cmp != null)
-            {
-                if (cmp.AttemptStatus == "Success") return BadRequest(new { success = false, message = "This prompt is already recorded as paid." });
-                expected = cmp.Amount + (cmp.ServiceChargeAmount ?? 0m); phone = cmp.PhoneNumber;
-            }
-            else
-            {
-                var vac = await _db.VacateCheckoutAttempts.FirstOrDefaultAsync(a => a.CheckoutRequestId == cid);
-                if (vac == null) return NotFound(new { success = false, message = "No payment prompt with that id." });
-                if (vac.AttemptStatus == "Success") return BadRequest(new { success = false, message = "This prompt is already recorded as paid." });
-                var st = await _db.VacateSettlements.FirstOrDefaultAsync(s => s.Id == vac.VacateSettlementId);
-                if (st == null) return BadRequest(new { success = false, message = "The settlement for this prompt was not found." });
-                expected = st.Amount + (vac.ServiceChargeAmount ?? 0m);
-            }
-        }
-        if (r.Amount.HasValue && Math.Abs(r.Amount.Value - expected) > 0.01m)
-            return BadRequest(new { success = false, message = $"That amount does not match what was prompted (KES {expected:N2})." });
-
-        // the receipt must not already belong to another payment
-        var used = await _db.PaymentApplications.AnyAsync(a => a.MpesaReceiptNumber == receipt)
-                || await _db.Payments.IgnoreQueryFilters().AnyAsync(p => p.MpesaReceiptNumber == receipt)
-                || await _db.ComplaintCheckoutAttempts.AnyAsync(a => a.MpesaReceiptNumber == receipt)
-                || await _db.VacateCheckoutAttempts.AnyAsync(a => a.MpesaReceiptNumber == receipt);
-        if (used) return BadRequest(new { success = false, message = "That receipt number is already recorded on another payment." });
-
-        // M-Pesa itself must confirm the prompt was paid
-        var q = await _mpesa.QuerySTKStatusAsync(cid);
-        if (q.ResultCode != "0")
-            return BadRequest(new { success = false, message = string.IsNullOrEmpty(q.ResultCode) ? "M-Pesa has no confirmed answer for this prompt, so it cannot be recorded yet." : $"M-Pesa says this prompt was not paid ({q.ResultDesc})." });
-
-        var cb = new MpesaCallback
-        {
-            Body = new MpesaCallbackBody
-            {
-                stkCallback = new MpesaStkCallback
-                {
-                    CheckoutRequestID = cid, ResultCode = 0, ResultDesc = "Recorded by staff after M-Pesa confirmed it was paid",
-                    CallbackMetadata = new MpesaCallbackMetadata
-                    {
-                        Item = new List<MpesaCallbackItem>
-                        {
-                            new() { Name = "Amount", Value = System.Text.Json.JsonSerializer.SerializeToElement(expected) },
-                            new() { Name = "MpesaReceiptNumber", Value = System.Text.Json.JsonSerializer.SerializeToElement(receipt) },
-                            new() { Name = "TransactionDate", Value = System.Text.Json.JsonSerializer.SerializeToElement(DateTime.UtcNow.AddHours(3).ToString("yyyyMMddHHmmss")) },
-                            new() { Name = "PhoneNumber", Value = System.Text.Json.JsonSerializer.SerializeToElement(phone) }
-                        }
-                    }
-                }
-            }
-        };
-        _db.MpesaCallbackLogs.Add(new MpesaCallbackLog
-        {
-            CheckoutRequestId = cid, ResultCode = 0, RawJson = System.Text.Json.JsonSerializer.Serialize(cb),
-            Applied = false, Error = Cut($"Recorded by {WhoName()} with receipt {receipt}", 500)
-        });
-        await _db.SaveChangesAsync();
-
-        // A rent row keeps only its newest prompt as "current". When recording an older prompt that was really paid, make it the
-        // current one for the moment (with its own charge and amount) so the normal payment code applies it. Never do this while a
-        // newer prompt on the same row is still waiting for its PIN.
-        if (rentAttempt != null && rentAttempt.Payment != null && rentAttempt.Payment.CheckoutRequestId != cid)
-        {
-            var pay = rentAttempt.Payment;
-            var waiting = await _db.PaymentCheckoutAttempts.IgnoreQueryFilters()
-                .AnyAsync(a => a.PaymentId == pay.Id && a.CheckoutRequestId != cid && (a.AttemptStatus == "Processing" || a.AttemptStatus == "Unconfirmed") && a.CreatedAt > DateTime.UtcNow.AddMinutes(-5));
-            if (waiting) return BadRequest(new { success = false, message = "A newer prompt on this payment is still waiting for a PIN. Try again in a few minutes." });
-            var charge = rentAttempt.ServiceChargeAmount ?? 0m;
-            pay.CheckoutRequestId = cid;
-            pay.ServiceChargeAmount = charge;
-            pay.RequestedDistributionAmount = expected - charge;
-            await _db.SaveChangesAsync();
-        }
-
-        await _payments.ProcessCallbackAsync(cb);
-
-        // success is only reported when the prompt really ended up recorded
-        _db.ChangeTracker.Clear();
-        var recorded = await _db.PaymentCheckoutAttempts.IgnoreQueryFilters().AnyAsync(a => a.CheckoutRequestId == cid && a.AttemptStatus == "Success")
-                       || await _db.ComplaintCheckoutAttempts.AnyAsync(a => a.CheckoutRequestId == cid && a.AttemptStatus == "Success")
-                       || await _db.VacateCheckoutAttempts.AnyAsync(a => a.CheckoutRequestId == cid && a.AttemptStatus == "Success");
-        if (!recorded)
-        {
-            var failedLog = await _db.MpesaCallbackLogs.Where(l => l.CheckoutRequestId == cid && !l.Applied).OrderByDescending(l => l.ReceivedAt).FirstOrDefaultAsync();
-            if (failedLog != null) { failedLog.Error = "Could not be recorded from Reconciliation"; await _db.SaveChangesAsync(); }
-            return StatusCode(409, new { success = false, message = "The payment could not be recorded. Nothing was changed; check the notification that was sent." });
-        }
-
-        var log = await _db.MpesaCallbackLogs.Where(l => l.CheckoutRequestId == cid && !l.Applied).OrderByDescending(l => l.ReceivedAt).FirstOrDefaultAsync();
-        if (log != null) { log.Applied = true; log.AppliedAt = DateTime.UtcNow; await _db.SaveChangesAsync(); }
-
-        await _events.RecordAsync("Payments", "ReconciliationApply", "Warning",
-            $"{WhoName()} recorded M-Pesa receipt {receipt} (KES {expected:N2}) against prompt {cid} after M-Pesa confirmed it was paid.",
-            User.FindFirstValue(ClaimTypes.NameIdentifier), User.FindFirstValue(ClaimTypes.Role));
-        return Ok(new { success = true, message = $"Payment of KES {expected:N2} recorded with receipt {receipt}.", amount = expected, receipt });
+        var res = await _recorder.RecordAsync(r.CheckoutRequestId, r.ReceiptNumber, r.Amount,
+            new RecordedBy(User.FindFirstValue(ClaimTypes.NameIdentifier), WhoName(), User.FindFirstValue(ClaimTypes.Role), Automatic: false));
+        if (!res.Ok)
+            return StatusCode(res.Status, res.NeedsAmount
+                ? new { success = false, needsAmount = true, message = res.Message }
+                : (object)new { success = false, message = res.Message });
+        return Ok(new { success = true, message = res.Message, amount = res.Amount, receipt = r.ReceiptNumber.Trim().ToUpperInvariant() });
     }
 
     /// <summary>Asks M-Pesa what really happened to one prompt. Read-only: it does not change any payment.</summary>

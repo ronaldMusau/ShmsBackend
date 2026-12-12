@@ -21,7 +21,7 @@ public class ReconciliationScanner
 
     public record ScanResult(List<ReconciliationController.Issue> Open, int PaymentsChecked, int PromptsChecked, int OlderUnresolved);
 
-    private record Att(string Source, string Checkout, string Status, string? Desc, string? Receipt, DateTime? ProcessedAt, DateTime CreatedAt, Guid? PaymentId, bool PaymentSettled, bool PaymentDeleted);
+    private record Att(string Source, string Checkout, string Status, string? Desc, string? Receipt, DateTime? ProcessedAt, DateTime CreatedAt, Guid? PaymentId, bool PaymentSettled, bool PaymentDeleted, decimal? Prompted = null);
     private record PayInfo(Guid TenantId, string Name, string? House);
 
     public async Task<ScanResult> ScanAsync(DateTime start, DateTime end)
@@ -77,17 +77,18 @@ public class ReconciliationScanner
         // ---- the prompts (checkout attempts) of all three kinds ----
         var rentRaw = await _db.PaymentCheckoutAttempts.IgnoreQueryFilters().AsNoTracking()
             .Where(a => a.CreatedAt >= start && a.CreatedAt < end)
-            .Select(a => new { a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, a.ProcessedAt, a.CreatedAt, a.PaymentId,
+            .Select(a => new { a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, a.ProcessedAt, a.CreatedAt, a.PaymentId, a.RequestedAmount,
                 PayStatus = (PaymentTransactionStatus?)a.Payment!.PaymentStatus, PayPaid = (decimal?)a.Payment!.AmountPaid, PayDeleted = (bool?)a.Payment!.IsDeleted })
             .ToListAsync();
         var rent = rentRaw.Select(a => new Att("Rent payment", a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, null, a.ProcessedAt, a.CreatedAt, a.PaymentId,
-            a.PayDeleted != true && ((a.PayStatus.HasValue && paidish.Contains(a.PayStatus.Value)) || (a.PayPaid ?? 0m) > 0m), a.PayDeleted == true)).ToList();
+            a.PayDeleted != true && ((a.PayStatus.HasValue && paidish.Contains(a.PayStatus.Value)) || (a.PayPaid ?? 0m) > 0m), a.PayDeleted == true, a.RequestedAmount)).ToList();
         var cmp = await _db.ComplaintCheckoutAttempts.AsNoTracking()
             .Where(a => a.CreatedAt >= start && a.CreatedAt < end)
-            .Select(a => new Att("Complaint charge", a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, a.MpesaReceiptNumber, a.ProcessedAt, a.CreatedAt, null, true, false)).ToListAsync();
+            .Select(a => new Att("Complaint charge", a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, a.MpesaReceiptNumber, a.ProcessedAt, a.CreatedAt, null, true, false, a.Amount + (a.ServiceChargeAmount ?? 0m))).ToListAsync();
         var vac = await _db.VacateCheckoutAttempts.AsNoTracking()
             .Where(a => a.CreatedAt >= start && a.CreatedAt < end)
-            .Select(a => new Att("Vacate settlement", a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, a.MpesaReceiptNumber, a.ProcessedAt, a.CreatedAt, null, true, false)).ToListAsync();
+            .Select(a => new Att("Vacate settlement", a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, a.MpesaReceiptNumber, a.ProcessedAt, a.CreatedAt, null, true, false,
+                a.VacateSettlement != null ? a.VacateSettlement.Amount + (a.ServiceChargeAmount ?? 0m) : (decimal?)null)).ToListAsync();
 
         foreach (var a in rent.Concat(cmp).Concat(vac))
         {
@@ -105,12 +106,13 @@ public class ReconciliationScanner
             }
             // M-Pesa's own status check says this was paid, but the callback with the receipt never arrived: a person records it with the receipt
             if (a.Status == AttemptStatuses.PaidAtMpesa && a.ProcessedAt == null && age <= LookupWindow)
-                issues.Add(new ReconciliationController.Issue("PaidAtMpesa", "High", a.Source, a.Checkout, null, "M-Pesa confirms this prompt was paid, but the receipt never reached the app. Check the M-Pesa message and record it with the receipt number.", a.CreatedAt, a.PaymentId, a.Checkout));
+                issues.Add(new ReconciliationController.Issue("PaidAtMpesa", "High", a.Source, a.Checkout, a.Prompted, "M-Pesa confirms this prompt was paid, but the receipt never reached the app. Check the M-Pesa message and record it with the receipt number.", a.CreatedAt, a.PaymentId, a.Checkout));
             if (a.Status == "Success" && a.PaymentDeleted)
                 issues.Add(new ReconciliationController.Issue("PaymentRemoved", "Medium", a.Source, a.Checkout, null, "M-Pesa money was received for this prompt, but the payment record was later deleted.", a.ProcessedAt ?? a.CreatedAt, a.PaymentId, a.Checkout));
             else if (a.Status == "Success" && !a.PaymentSettled)
                 issues.Add(new ReconciliationController.Issue("SuccessNotApplied", "High", a.Source, a.Checkout, null, "M-Pesa reported success but nothing is recorded as paid on the payment.", a.ProcessedAt ?? a.CreatedAt, a.PaymentId, a.Checkout));
-            if (a.Status == "Success" && a.Source != "Rent payment" && string.IsNullOrWhiteSpace(a.Receipt))
+            // a payment the app recorded after M-Pesa confirmed it waits for its receipt: listed under Reconciled, not as a problem
+            if (a.Status == "Success" && a.Source != "Rent payment" && string.IsNullOrWhiteSpace(a.Receipt) && a.Desc != ConfirmedPaymentRecorder.AutoMarker)
                 issues.Add(new ReconciliationController.Issue("PaidNoReceipt", "High", a.Source, a.Checkout, null, "Marked successful but has no M-Pesa receipt number.", a.ProcessedAt ?? a.CreatedAt, a.PaymentId, a.Checkout));
         }
         foreach (var g in rent.Concat(cmp).Concat(vac).Where(x => !string.IsNullOrEmpty(x.Checkout)).GroupBy(x => x.Checkout).Where(g => g.Count(x => x.Status == "Success") > 1))
