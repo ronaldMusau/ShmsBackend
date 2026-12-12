@@ -28,6 +28,7 @@ public class PaymentOutcomeNotifierTests
         n.Subject.Should().Contain("received");
         n.TenantMessage.Should().Contain("KES 1,500.00").And.Contain("ABC123");
         n.StaffMessage.Should().Contain("Jane Wanjiru").And.Contain("ABC123");
+        n.SendEmail.Should().BeTrue();
     }
 
     [Fact]
@@ -36,6 +37,7 @@ public class PaymentOutcomeNotifierTests
         var n = PaymentNoticeText.Build(Outcome(AttemptStatuses.PaidAtMpesa), 1500m, "House A4", "Jane Wanjiru")!;
         n.TenantMessage.Should().Contain("do not pay again");
         n.StaffMessage.Should().Contain("Do not send another prompt");
+        n.SendEmail.Should().BeTrue();
     }
 
     [Theory]
@@ -51,6 +53,7 @@ public class PaymentOutcomeNotifierTests
         var n = PaymentNoticeText.Build(Outcome(status, code), 1500m, "House A4", "Jane Wanjiru")!;
         n.TenantMessage.Should().Contain("No money was taken");
         n.StaffMessage.Should().Contain("No money was taken");
+        n.SendEmail.Should().BeFalse("a cancel or failed attempt is in-app and push only");
     }
 
     [Theory]
@@ -95,6 +98,20 @@ public class PaymentOutcomeNotifierTests
         notify.Verify(n => n.SendForcedToUserAsync(tenantId.ToString(), "Tenant text", "payment", "Payment", It.IsAny<string?>()), Times.Once);
         notify.Verify(n => n.SendToUserAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>()), Times.Never);
         email.Verify(e => e.SendPaymentOutcomeEmailAsync("jane@example.com", "Jane", "Payment received - House A4", "Tenant text"), Times.Once);
+    }
+
+    [Fact]
+    public async Task A_notice_marked_no_email_is_in_app_and_push_only()
+    {
+        var (db, notify, email, tenantId, staffId) = Setup();
+        using var _ = db;
+
+        await new PaymentOutcomeNotifier(db, notify.Object, email.Object, NullLogger.Instance)
+            .NotifyAsync(tenantId, staffId, new PaymentNotice("Did not go through", "Tenant text", "Staff text", SendEmail: false), "Payment", Guid.NewGuid());
+
+        notify.Verify(n => n.SendForcedToUserAsync(tenantId.ToString(), "Tenant text", "payment", "Payment", It.IsAny<string?>()), Times.Once);
+        notify.Verify(n => n.SendForcedToUserAsync(staffId.ToString(), "Staff text", "payment", "Payment", It.IsAny<string?>()), Times.Once);
+        email.Verify(e => e.SendPaymentOutcomeEmailAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>()), Times.Never);
     }
 
     [Fact]

@@ -10,7 +10,8 @@ namespace ShmsBackend.Api.Services.Payment;
 /// <param name="Subject">Email subject and a short title.</param>
 /// <param name="TenantMessage">Written to the person who owns the payment.</param>
 /// <param name="StaffMessage">Written to the staff member who started it for the tenant (pay on behalf). Contains the tenant's name.</param>
-public record PaymentNotice(string Subject, string TenantMessage, string StaffMessage);
+/// <param name="SendEmail">Email only for outcomes that matter (money received, M-Pesa confirmed but the receipt is missing, a double charge). A cancel or a failed attempt is in-app and push only.</param>
+public record PaymentNotice(string Subject, string TenantMessage, string StaffMessage, bool SendEmail = true);
 
 /// <summary>
 /// Turns an attempt outcome into the words people are sent. Only outcomes that need the person's attention produce a notice:
@@ -29,13 +30,15 @@ public static class PaymentNoticeText
                 return new PaymentNotice(
                     $"Payment received - {label}",
                     $"{outcome.Message}{amountPart} ({label})",
-                    $"{tenantName}: {outcome.Message}{amountPart} ({label})");
+                    $"{tenantName}: {outcome.Message}{amountPart} ({label})",
+                    SendEmail: true);
 
             case AttemptOutcomeKind.PaidAwaitingReceipt:
                 return new PaymentNotice(
                     $"M-Pesa confirmed your payment - {label}",
                     $"{outcome.Message} ({label})",
-                    $"M-Pesa confirms the payment for {tenantName} was made. The receipt has not reached the app yet; the accountants have been alerted. Do not send another prompt. ({label})");
+                    $"M-Pesa confirms the payment for {tenantName} was made. The receipt has not reached the app yet; the accountants have been alerted. Do not send another prompt. ({label})",
+                    SendEmail: true);
 
             case AttemptOutcomeKind.InsufficientFunds:
             case AttemptOutcomeKind.WrongPin:
@@ -45,7 +48,8 @@ public static class PaymentNoticeText
                 return new PaymentNotice(
                     $"Payment did not go through - {label}",
                     $"{outcome.Message} ({label})",
-                    $"The payment for {tenantName} did not go through. No money was taken. ({label})");
+                    $"The payment for {tenantName} did not go through. No money was taken. ({label})",
+                    SendEmail: false);
 
             default:
                 return null;
@@ -88,7 +92,7 @@ public class PaymentOutcomeNotifier : IPaymentOutcomeNotifier
                 .Select(t => new { t.Email, t.FirstName })
                 .FirstOrDefaultAsync();
             if (tenant != null)
-                await DeliverAsync(tenantId.ToString(), tenant.Email, tenant.FirstName, notice.Subject, notice.TenantMessage, entityType, entityId);
+                await DeliverAsync(tenantId.ToString(), tenant.Email, tenant.FirstName, notice, notice.TenantMessage, entityType, entityId);
             else
                 _log.LogWarning("Payment notice not sent: tenant {TenantId} was not found", tenantId);
 
@@ -104,7 +108,7 @@ public class PaymentOutcomeNotifier : IPaymentOutcomeNotifier
                     .Select(a => new { a.Email, a.FirstName })
                     .FirstOrDefaultAsync();
                 if (staff != null)
-                    await DeliverAsync(staffUserId.Value.ToString(), staff.Email, staff.FirstName, notice.Subject, notice.StaffMessage, entityType, entityId);
+                    await DeliverAsync(staffUserId.Value.ToString(), staff.Email, staff.FirstName, notice, notice.StaffMessage, entityType, entityId);
             }
         }
         catch (Exception ex)
@@ -113,13 +117,13 @@ public class PaymentOutcomeNotifier : IPaymentOutcomeNotifier
         }
     }
 
-    private async Task DeliverAsync(string userId, string email, string firstName, string subject, string message, string? entityType, Guid? entityId)
+    private async Task DeliverAsync(string userId, string email, string firstName, PaymentNotice notice, string message, string? entityType, Guid? entityId)
     {
         try { await _notify.SendForcedToUserAsync(userId, message, "payment", entityType, entityId?.ToString()); }
         catch (Exception ex) { _log.LogError(ex, "In-app/push payment notice to {UserId} failed", userId); }
 
-        if (string.IsNullOrWhiteSpace(email)) return;
-        try { await _email.SendPaymentOutcomeEmailAsync(email, firstName, subject, message); }
+        if (!notice.SendEmail || string.IsNullOrWhiteSpace(email)) return;
+        try { await _email.SendPaymentOutcomeEmailAsync(email, firstName, notice.Subject, message); }
         catch (Exception ex) { _log.LogError(ex, "Email payment notice to {UserId} failed", userId); }
     }
 }
