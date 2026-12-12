@@ -103,17 +103,26 @@ public class ReconciliationHealer
         return healed;
     }
 
-    private async Task<bool> CloseAttemptAsync(string cid, string code, string desc)
+    /// <summary>
+    /// Closes an attempt because M-Pesa itself said it did not go through. One conditional update per table, so an attempt that was
+    /// settled (Success) or confirmed paid (PaidAtMpesa) a moment earlier is never overwritten.
+    /// </summary>
+    public async Task<bool> CloseAttemptAsync(string cid, string code, string desc)
     {
-        var status = code == "1032" ? "Cancelled" : "Failed";
+        var status = code == "1032" ? AttemptStatuses.Cancelled : AttemptStatuses.Failed;
         var now = DateTime.UtcNow;
-        var rent = await _db.PaymentCheckoutAttempts.IgnoreQueryFilters().FirstOrDefaultAsync(a => a.CheckoutRequestId == cid);
-        if (rent != null && rent.AttemptStatus != "Success") { rent.AttemptStatus = status; rent.ResultCode = code; rent.ResultDesc = desc; rent.ProcessedAt = now; await _db.SaveChangesAsync(); return true; }
-        var cmp = await _db.ComplaintCheckoutAttempts.FirstOrDefaultAsync(a => a.CheckoutRequestId == cid);
-        if (cmp != null && cmp.AttemptStatus != "Success") { cmp.AttemptStatus = status; cmp.ResultCode = code; cmp.ResultDesc = desc; cmp.ProcessedAt = now; await _db.SaveChangesAsync(); return true; }
-        var vac = await _db.VacateCheckoutAttempts.FirstOrDefaultAsync(a => a.CheckoutRequestId == cid);
-        if (vac != null && vac.AttemptStatus != "Success") { vac.AttemptStatus = status; vac.ResultCode = code; vac.ResultDesc = desc; vac.ProcessedAt = now; await _db.SaveChangesAsync(); return true; }
-        return false;
+        var n = await _db.PaymentCheckoutAttempts.IgnoreQueryFilters()
+            .Where(a => a.CheckoutRequestId == cid && a.AttemptStatus != AttemptStatuses.Success && a.AttemptStatus != AttemptStatuses.PaidAtMpesa)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, status).SetProperty(a => a.ResultCode, code).SetProperty(a => a.ResultDesc, desc).SetProperty(a => a.ProcessedAt, now));
+        if (n > 0) return true;
+        n = await _db.ComplaintCheckoutAttempts
+            .Where(a => a.CheckoutRequestId == cid && a.AttemptStatus != AttemptStatuses.Success && a.AttemptStatus != AttemptStatuses.PaidAtMpesa)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, status).SetProperty(a => a.ResultCode, code).SetProperty(a => a.ResultDesc, desc).SetProperty(a => a.ProcessedAt, now));
+        if (n > 0) return true;
+        n = await _db.VacateCheckoutAttempts
+            .Where(a => a.CheckoutRequestId == cid && a.AttemptStatus != AttemptStatuses.Success && a.AttemptStatus != AttemptStatuses.PaidAtMpesa)
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, status).SetProperty(a => a.ResultCode, code).SetProperty(a => a.ResultDesc, desc).SetProperty(a => a.ProcessedAt, now));
+        return n > 0;
     }
 
     private async Task RecordAsync(ReconciliationController.Issue i, string note, string mpesaAnswer)

@@ -186,6 +186,7 @@ builder.Services.AddHostedService<PaymentSchedulerService>();
 builder.Services.AddScoped<ShmsBackend.Api.Services.Payment.ReconciliationScanner>();
 builder.Services.AddScoped<ShmsBackend.Api.Services.Payment.ReconciliationHealer>();
 builder.Services.AddHostedService<ShmsBackend.Api.Services.Payment.ReconciliationWatcherService>();
+builder.Services.AddHostedService<ShmsBackend.Api.Services.Payment.PromptAutoCheckService>();
 builder.Services.AddSingleton<ComplaintReminderSchedulerService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ComplaintReminderSchedulerService>());
 builder.Services.AddSingleton<SessionSchedulerService>();

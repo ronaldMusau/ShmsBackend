@@ -103,6 +103,9 @@ public class ReconciliationScanner
                     issues.Add(new ReconciliationController.Issue("NoResult", "Medium", a.Source, a.Checkout, null, "No result came back from M-Pesa. The customer may or may not have paid: check with M-Pesa.", a.CreatedAt, a.PaymentId, a.Checkout));
                 else olderUnresolved++;
             }
+            // M-Pesa's own status check says this was paid, but the callback with the receipt never arrived: a person records it with the receipt
+            if (a.Status == AttemptStatuses.PaidAtMpesa && a.ProcessedAt == null && age <= LookupWindow)
+                issues.Add(new ReconciliationController.Issue("PaidAtMpesa", "High", a.Source, a.Checkout, null, "M-Pesa confirms this prompt was paid, but the receipt never reached the app. Check the M-Pesa message and record it with the receipt number.", a.CreatedAt, a.PaymentId, a.Checkout));
             if (a.Status == "Success" && a.PaymentDeleted)
                 issues.Add(new ReconciliationController.Issue("PaymentRemoved", "Medium", a.Source, a.Checkout, null, "M-Pesa money was received for this prompt, but the payment record was later deleted.", a.ProcessedAt ?? a.CreatedAt, a.PaymentId, a.Checkout));
             else if (a.Status == "Success" && !a.PaymentSettled)

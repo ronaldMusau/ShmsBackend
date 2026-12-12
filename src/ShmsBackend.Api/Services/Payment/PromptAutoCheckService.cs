@@ -1,0 +1,157 @@
+using Microsoft.EntityFrameworkCore;
+using ShmsBackend.Data.Context;
+
+namespace ShmsBackend.Api.Services.Payment;
+
+/// <summary>What M-Pesa's own status check told us about one prompt, and what to do about it.</summary>
+public enum PromptAnswer
+{
+    /// <summary>No usable answer (still being processed, or an empty reply). Ask again later.</summary>
+    NoAnswer,
+    /// <summary>M-Pesa is limiting how fast it can be asked. Stop asking for this round.</summary>
+    RateLimited,
+    /// <summary>M-Pesa itself said the payment did not go through. Safe to close the attempt.</summary>
+    NotPaid,
+    /// <summary>M-Pesa says it was paid, but the callback is probably still on its way. Give it time before acting.</summary>
+    PaidWaitForCallback,
+    /// <summary>M-Pesa says it was paid and the callback has had its chance: record that the money is at M-Pesa.</summary>
+    PaidMarkNow
+}
+
+/// <summary>
+/// The rules behind the automatic M-Pesa check: when to ask, and how to read the answer. Kept free of the database
+/// so every rule can be tested.
+/// </summary>
+public static class PromptCheckPlan
+{
+    /// <summary>How long a "paid" answer waits for the real callback before we record it ourselves.</summary>
+    public static readonly TimeSpan CallbackGrace = TimeSpan.FromSeconds(90);
+    public static readonly TimeSpan FirstCheckAfter = TimeSpan.FromSeconds(10);
+
+    /// <summary>Asks about 10 s after the prompt, then every 20 s for the first 90 s, every minute up to 10 minutes, then every 5 minutes.</summary>
+    public static bool IsDue(TimeSpan age, TimeSpan? sinceLastCheck)
+    {
+        if (age < FirstCheckAfter) return false;
+        if (age > AttemptStatuses.OpenWindow) return false; // M-Pesa can no longer be asked; the accountants are told instead
+        var every = age < CallbackGrace ? TimeSpan.FromSeconds(20)
+                  : age < TimeSpan.FromMinutes(10) ? TimeSpan.FromMinutes(1)
+                  : TimeSpan.FromMinutes(5);
+        return sinceLastCheck == null || sinceLastCheck.Value >= every;
+    }
+
+    public static PromptAnswer Interpret(string? resultCode, string? resultDesc, TimeSpan age)
+    {
+        if (resultDesc == "RATE_LIMITED") return PromptAnswer.RateLimited;
+        var code = (resultCode ?? string.Empty).Trim();
+        // 4999 means M-Pesa is still processing it: no answer yet, never a failure
+        if (code.Length == 0 || code == "4999") return PromptAnswer.NoAnswer;
+        if (code == "0") return age >= CallbackGrace ? PromptAnswer.PaidMarkNow : PromptAnswer.PaidWaitForCallback;
+        return PromptAnswer.NotPaid;
+    }
+}
+
+/// <summary>
+/// Asks M-Pesa about every open prompt (rent, complaint charge, vacate settlement) instead of waiting for the 10-minute
+/// reconciliation run. If M-Pesa says it was not paid the attempt is closed; if M-Pesa says it was paid but the callback
+/// never arrived the attempt is marked "PaidAtMpesa", which keeps the tenant blocked from paying again and puts the payment
+/// on the accountants' list with the receipt still to be recorded. It never records a payment itself: that needs the receipt.
+/// </summary>
+public class PromptAutoCheckService : BackgroundService
+{
+    private static readonly TimeSpan Tick = TimeSpan.FromSeconds(10);
+    private const int MaxQueriesPerTick = 5;
+
+    private readonly IServiceProvider _sp;
+    private readonly ILogger<PromptAutoCheckService> _log;
+    private readonly Dictionary<string, DateTime> _lastChecked = new();
+
+    public PromptAutoCheckService(IServiceProvider sp, ILogger<PromptAutoCheckService> log) { _sp = sp; _log = log; }
+
+    protected override async Task ExecuteAsync(CancellationToken ct)
+    {
+        try { await Task.Delay(TimeSpan.FromSeconds(15), ct); } catch (OperationCanceledException) { return; }
+        while (!ct.IsCancellationRequested)
+        {
+            try { await RunOnceAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "Automatic M-Pesa check failed"); }
+            try { await Task.Delay(Tick, ct); } catch (OperationCanceledException) { return; }
+        }
+    }
+
+    private async Task RunOnceAsync(CancellationToken ct)
+    {
+        using var scope = _sp.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<ShmsDbContext>();
+        var mpesa = scope.ServiceProvider.GetRequiredService<IMpesaService>();
+        var healer = scope.ServiceProvider.GetRequiredService<ReconciliationHealer>();
+
+        var now = DateTime.UtcNow;
+        var since = now - AttemptStatuses.OpenWindow;
+        var open = new List<(string Checkout, DateTime Created)>();
+        (await db.PaymentCheckoutAttempts.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > since && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed))
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => open.Add((a.CheckoutRequestId, a.CreatedAt)));
+        (await db.ComplaintCheckoutAttempts.AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > since && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed))
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => open.Add((a.CheckoutRequestId, a.CreatedAt)));
+        (await db.VacateCheckoutAttempts.AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > since && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed))
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => open.Add((a.CheckoutRequestId, a.CreatedAt)));
+
+        // forget prompts that are no longer open
+        var openIds = open.Select(o => o.Checkout).ToHashSet();
+        foreach (var k in _lastChecked.Keys.Where(k => !openIds.Contains(k)).ToList()) _lastChecked.Remove(k);
+
+        var due = open.Where(o => !string.IsNullOrEmpty(o.Checkout)
+                                  && PromptCheckPlan.IsDue(now - o.Created, _lastChecked.TryGetValue(o.Checkout, out var last) ? now - last : null))
+            .OrderBy(o => _lastChecked.TryGetValue(o.Checkout, out var l) ? l : DateTime.MinValue)
+            .Take(MaxQueriesPerTick).ToList();
+
+        var first = true;
+        foreach (var o in due)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!first) await Task.Delay(1500, ct); // M-Pesa limits how fast it can be asked
+            first = false;
+            _lastChecked[o.Checkout] = now;
+            try
+            {
+                var r = await mpesa.QuerySTKStatusAsync(o.Checkout);
+                switch (PromptCheckPlan.Interpret(r.ResultCode, r.ResultDesc, DateTime.UtcNow - o.Created))
+                {
+                    case PromptAnswer.RateLimited:
+                        _log.LogWarning("M-Pesa is rate limiting status checks; the rest wait for the next round");
+                        return;
+                    case PromptAnswer.NotPaid:
+                        if (await healer.CloseAttemptAsync(o.Checkout, r.ResultCode!, r.ResultDesc ?? string.Empty))
+                            _log.LogInformation("M-Pesa says prompt {Checkout} was not paid ({Code}); attempt closed", o.Checkout, r.ResultCode);
+                        break;
+                    case PromptAnswer.PaidMarkNow:
+                        if (await MarkPaidAtMpesaAsync(db, o.Checkout, ct))
+                            _log.LogWarning("M-Pesa says prompt {Checkout} was PAID but no callback arrived; marked PaidAtMpesa for the accountants", o.Checkout);
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning(ex, "Automatic check of {Checkout} failed; it will be asked again", o.Checkout);
+            }
+        }
+    }
+
+    /// <summary>Only attempts that are still open are touched, in one conditional update, so a callback that lands at the same moment is never overwritten.</summary>
+    private static async Task<bool> MarkPaidAtMpesaAsync(ShmsDbContext db, string checkout, CancellationToken ct)
+    {
+        const string desc = "M-Pesa confirms this payment was made; the receipt has not reached the app yet";
+        var n = await db.PaymentCheckoutAttempts.IgnoreQueryFilters()
+            .Where(a => a.CheckoutRequestId == checkout && a.ProcessedAt == null && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed))
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, AttemptStatuses.PaidAtMpesa).SetProperty(a => a.ResultDesc, desc), ct);
+        n += await db.ComplaintCheckoutAttempts
+            .Where(a => a.CheckoutRequestId == checkout && a.ProcessedAt == null && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed))
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, AttemptStatuses.PaidAtMpesa).SetProperty(a => a.ResultDesc, desc), ct);
+        n += await db.VacateCheckoutAttempts
+            .Where(a => a.CheckoutRequestId == checkout && a.ProcessedAt == null && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed))
+            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, AttemptStatuses.PaidAtMpesa).SetProperty(a => a.ResultDesc, desc), ct);
+        return n > 0;
+    }
+}
