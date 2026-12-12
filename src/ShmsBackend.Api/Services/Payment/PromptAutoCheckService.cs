@@ -168,7 +168,7 @@ public class PromptAutoCheckService : BackgroundService
             var name = $"{p.Tenant?.FirstName} {p.Tenant?.LastName}".Trim();
             if (name.Length == 0) name = "the tenant";
             var outcome = PaymentAttemptOutcome.Describe(a.AttemptStatus, a.ResultCode, a.CreatedAt, DateTime.UtcNow);
-            var notice = PaymentNoticeText.Build(outcome, a.RequestedAmount, $"House {p.House?.HouseNumber}", name);
+            var notice = PaymentNoticeText.Build(outcome, a.RequestedAmount - (a.ServiceChargeAmount ?? 0m), $"House {p.House?.HouseNumber}", name);
             if (notice == null) return;
             await new PaymentOutcomeNotifier(db, sp.GetRequiredService<INotificationService>(), sp.GetRequiredService<IEmailService>(), _log)
                 .NotifyAsync(p.TenantId, a.InitiatedByUserId, notice, "Payment", p.Id);
