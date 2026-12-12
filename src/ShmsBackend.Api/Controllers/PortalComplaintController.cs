@@ -774,7 +774,7 @@ public class PortalComplaintController : ControllerBase
         if (complaint == null) return NotFound(new { success = false, message = "Complaint not found." });
 
         var (attempt, error) = await ComplaintChargeHelper.StartAsync(_context, _mpesaService, complaint, dto.PhoneNumber, "Tenant", null);
-        if (attempt == null) return BadRequest(new { success = false, message = error });
+        if (attempt == null) return BadRequest(new { success = false, stillConfirming = error == ComplaintChargeHelper.StillConfirmingMessage, message = error });
         return Ok(new { success = true, message = "Payment initiated. Please check your phone.", data = new { checkoutRequestId = attempt.CheckoutRequestId, amount = attempt.Amount } });
     }
 

@@ -619,7 +619,7 @@ public class ComplaintController : ControllerBase
             return BadRequest(new { success = false, message = "The tenant has not yet chosen to fix this through the system." });
 
         var (attempt, error) = await ComplaintChargeHelper.StartAsync(_context, _mpesaService, complaint, dto.PhoneNumber, "Management", GetUserId());
-        if (attempt == null) return BadRequest(new { success = false, message = error });
+        if (attempt == null) return BadRequest(new { success = false, stillConfirming = error == ComplaintChargeHelper.StillConfirmingMessage, message = error });
         return Ok(new { success = true, message = "Payment request sent. Ask the payer to check their phone.", data = new { checkoutRequestId = attempt.CheckoutRequestId, amount = attempt.Amount } });
     }
 

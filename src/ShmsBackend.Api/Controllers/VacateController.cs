@@ -1843,7 +1843,7 @@ public class VacateController : ControllerBase
             && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
             && a.ProcessedAt == null && a.CreatedAt > openSince);
         if (openAttempt)
-            return BadRequest(new { success = false, message = "A payment for this settlement is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
+            return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this settlement is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
 
         var house = await _context.Houses.FirstOrDefaultAsync(h => h.Id == settlement.HouseId);
         var houseNumber = house?.HouseNumber ?? "";

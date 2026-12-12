@@ -11,6 +11,10 @@ namespace ShmsBackend.Api.Helpers;
 /// </summary>
 public static class ComplaintChargeHelper
 {
+    /// <summary>The refusal given while an earlier prompt is still being confirmed. Screens show it without a Retry button.</summary>
+    public const string StillConfirmingMessage =
+        "A payment for this complaint is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved.";
+
     public static bool IsTenantBilled(Complaint c) => c.IsBillable == true && c.BillableTarget == "Tenant";
 
     public static bool HasChargeAmount(Complaint c) => (c.BillableAmount ?? 0m) > 0m;
@@ -48,7 +52,7 @@ public static class ComplaintChargeHelper
                            && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed || a.AttemptStatus == AttemptStatuses.PaidAtMpesa)
                            && a.ProcessedAt == null && a.CreatedAt > openSince);
         if (inFlight)
-            return (null, "A payment for this complaint is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved.");
+            return (null, StillConfirmingMessage);
 
         var amount = complaint.BillableAmount!.Value;
         var serviceCharge = await ServiceChargeLookup.ForRentAsync(ctx, amount);

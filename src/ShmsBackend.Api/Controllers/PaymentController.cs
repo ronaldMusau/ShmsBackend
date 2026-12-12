@@ -86,7 +86,7 @@ public class PaymentController : ControllerBase
                          && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == dto.TenantId && !a.Payment.IsDeleted)
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
-                return BadRequest(new { success = false, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
+                return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
 
             // Once a vacate is approved, at most what's still owed through the vacate month can be paid.
             var activeVacate = await _paymentService.GetActiveApprovedVacateRequestAsync(dto.TenantId);
@@ -294,7 +294,7 @@ public class PaymentController : ControllerBase
                          && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == payment.TenantId && !a.Payment.IsDeleted)
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
-                return BadRequest(new { success = false, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
+                return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
 
             var activeVacate = await _paymentService.GetActiveApprovedVacateRequestAsync(payment.TenantId);
             if (activeVacate != null

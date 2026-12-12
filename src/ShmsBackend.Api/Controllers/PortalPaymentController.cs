@@ -216,7 +216,7 @@ public class PortalPaymentController : ControllerBase
                          && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == userId && !a.Payment.IsDeleted)
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
-                return BadRequest(new { success = false, message = "A payment is still being confirmed with M-Pesa. Please do not pay again. We will notify you as soon as it is confirmed." });
+                return BadRequest(new { success = false, stillConfirming = true, message = "A payment is still being confirmed with M-Pesa. Please do not pay again. We will notify you as soon as it is confirmed." });
 
             // Once a vacate is approved, the tenant can pay at most what's still owed through the vacate month.
             var activeVacate = await _paymentService.GetActiveApprovedVacateRequestAsync(userId);
