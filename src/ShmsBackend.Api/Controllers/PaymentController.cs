@@ -748,19 +748,14 @@ public class PaymentController : ControllerBase
                 (p.RedemptionReference != null && p.RedemptionReference.Contains(s)));
         }
 
-        var total = await query.CountAsync();
+        // Row count and the four headline totals in one query (was five).
+        var listTotals = await PaymentListTotals.ReadAsync(query);
+        var total = listTotals.Count;
+        var totalCollected = listTotals.Collected;
+        var totalPending = listTotals.Pending;
+        var totalOverdue = listTotals.Overdue;
+        var totalServiceCharge = listTotals.ServiceCharge;
 
-        var totalCollected = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid).SumAsync(p => p.AmountPaid);
-        var totalPending = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid).SumAsync(p => p.Balance);
-        var totalOverdue = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue).SumAsync(p => p.Balance);
-        // Only service charge actually collected: pending/overdue rows carry a charge that has not been paid.
-        var totalServiceCharge = await query
-            .Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid)
-            .SumAsync(p => p.ServiceChargeAmount ?? 0);
-
-        // Newest activity first: a rent row is created ahead of time, so ordering by CreatedAt alone buried
-        // today's payments on older rows several pages down. Paid rows sort by when they were paid; rows
-        // never paid (overdue) keep their creation time.
         var pagedPayments = await query
             .OrderByDescending(p => p.PaidAt ?? p.CreatedAt)
             .ThenByDescending(p => p.CreatedAt)

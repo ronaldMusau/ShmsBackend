@@ -10,7 +10,8 @@ public class PaymentSchedulerService : BackgroundService
 {
     private readonly IServiceProvider _serviceProvider;
     private readonly ILogger<PaymentSchedulerService> _logger;
-    private DateTime? _lastMonthlyGenerationDate;
+    private DateTime? _lastMonthlyGenerationDate;   // last SUCCESSFUL generation
+    private DateTime? _lastMonthlyAttempt;
     private DateTime? _lastOverdueCheckDate;
     private DateTime? _lastReminderDate;
     private DateTime? _lastVacateStatusFlipDate;
@@ -35,12 +36,21 @@ public class PaymentSchedulerService : BackgroundService
             {
                 var now = DateTime.UtcNow;
 
-                // Run monthly generation on 1st of month at 00:05
-                if (now.Day == 1 && now.Hour == 0 && now.Minute >= 5 && now.Minute < 7
-                    && _lastMonthlyGenerationDate?.Date != now.Date)
+                // Create the month's rent rows. Not tied to a time window any more: it runs as soon as the API is
+                // up and has not yet succeeded this month, so a restart (or downtime) on the 1st cannot skip a month.
+                if (MonthlyGenerationPlan.IsDue(now, _lastMonthlyGenerationDate, _lastMonthlyAttempt))
                 {
-                    await RunMonthlyGeneration();
-                    _lastMonthlyGenerationDate = now.Date;
+                    _lastMonthlyAttempt = now;
+                    try
+                    {
+                        await RunMonthlyGeneration();
+                        _lastMonthlyGenerationDate = now;
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        _logger.LogError(ex, "Monthly payment generation failed; will retry in {Minutes} minutes",
+                            MonthlyGenerationPlan.RetryAfter.TotalMinutes);
+                    }
                 }
 
                 // Run overdue check daily at 08:00
