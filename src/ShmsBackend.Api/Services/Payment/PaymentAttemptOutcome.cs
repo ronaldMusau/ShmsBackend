@@ -43,6 +43,9 @@ public enum AttemptOutcomeKind
 /// <param name="CanRetry">Safe to send a new prompt. Only ever true when M-Pesa itself said the payment did not go through.</param>
 public record AttemptOutcome(AttemptOutcomeKind Kind, string Message, bool IsFinal, bool CanRetry);
 
+/// <summary>What a payment screen receives: the server decides the words and whether to stop waiting or offer a retry.</summary>
+public record AttemptOutcomeView(string Kind, string Message, bool IsFinal, bool CanRetry);
+
 /// <summary>
 /// Decides what a customer or staff member is told about a payment attempt. One rule sits behind all of it:
 /// "no money was taken" is said ONLY when M-Pesa itself reported a failure. A timeout on our side, an unknown status or a
@@ -93,6 +96,30 @@ public static class PaymentAttemptOutcome
                 return Confirming();
         }
     }
+
+    /// <summary>
+    /// The outcome for a payment screen. Staff paying on the tenant's behalf get the same decision worded about the
+    /// tenant ("the tenant cancelled") instead of "you cancelled"; the decision itself (final, retry) never changes.
+    /// </summary>
+    public static AttemptOutcomeView View(
+        string? attemptStatus, string? resultCode, DateTime createdAtUtc, DateTime nowUtc, string? receipt, bool forStaff)
+    {
+        var o = Describe(attemptStatus, resultCode, createdAtUtc, nowUtc, receipt);
+        if (forStaff) o = ForStaff(o);
+        return new AttemptOutcomeView(o.Kind.ToString(), o.Message, o.IsFinal, o.CanRetry);
+    }
+
+    public static AttemptOutcome ForStaff(AttemptOutcome o) => o.Kind switch
+    {
+        AttemptOutcomeKind.Waiting => o with { Message = "Ask the tenant to check their phone and enter their M-Pesa PIN." },
+        AttemptOutcomeKind.Confirming => o with { Message = "We are confirming this payment with M-Pesa. Do not send another prompt. If money left the tenant's account, it will be confirmed and you and the tenant will be notified." },
+        AttemptOutcomeKind.PaidAwaitingReceipt => o with { Message = "M-Pesa confirms the tenant paid. We are finalising it and will notify you and the tenant. Do not send another prompt." },
+        AttemptOutcomeKind.InsufficientFunds => o with { Message = $"The tenant's M-Pesa balance was too low. {NoMoneyTaken} They can top up and you can try again." },
+        AttemptOutcomeKind.WrongPin => o with { Message = $"The tenant entered a wrong M-Pesa PIN. {NoMoneyTaken} You can try again." },
+        AttemptOutcomeKind.Cancelled => o with { Message = $"The tenant cancelled the prompt. {NoMoneyTaken}" },
+        AttemptOutcomeKind.Expired => o with { Message = $"The prompt expired before the tenant entered a PIN. {NoMoneyTaken}" },
+        _ => o
+    };
 
     private static AttemptOutcome ByCode(string code) => code switch
     {

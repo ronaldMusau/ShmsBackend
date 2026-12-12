@@ -444,29 +444,33 @@ public class PaymentController : ControllerBase
     {
         try
         {
+            var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+            var forStaff = role != "Tenant";
             var attempt = await _context.PaymentCheckoutAttempts
                 .FirstOrDefaultAsync(a => a.CheckoutRequestId == checkoutRequestId);
 
             if (attempt == null)
             {
-                // No attempt row yet — query M-Pesa directly as fallback
-                var stkStatus = await _paymentService.QueryPaymentStatusAsync(checkoutRequestId);
-                return Ok(new
-                {
-                    success = true,
-                    data = new
-                    {
-                        attemptStatus = stkStatus.ResultCode == "0" ? "Success" : "Processing",
-                        resultCode = stkStatus.ResultCode,
-                        resultDesc = stkStatus.ResultDesc
-                    }
-                });
+                // The attempt row is saved before the prompt id is handed out, so a missing row is an unknown id.
+                // Answer "still waiting" without asking M-Pesa: an unknown id must not let any signed-in user
+                // trigger M-Pesa queries. The background check settles real prompts on its own.
+                var waiting = PaymentAttemptOutcome.View(AttemptStatuses.Processing, null, DateTime.UtcNow, DateTime.UtcNow, null, forStaff);
+                return Ok(new { success = true, data = new { attemptStatus = AttemptStatuses.Processing, outcome = waiting } });
             }
 
             var payment = await _context.Payments
                 .FirstOrDefaultAsync(p => p.Id == attempt.PaymentId);
             if (payment == null)
                 return NotFound(new { success = false, message = "Payment not found." });
+
+            // Only the people allowed to see this payment may read its status.
+            var me = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var myId) ? myId : Guid.Empty;
+            if (role == "Tenant" && payment.TenantId != me) return Forbid();
+            if (role == "Landlord" && payment.LandlordId != me) return Forbid();
+            if (role == "Agent" && !await _context.AgentFlats.AnyAsync(a => a.AgentId == me && a.FlatId == payment.FlatId)) return Forbid();
+
+            var outcome = PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode, attempt.CreatedAt, DateTime.UtcNow,
+                payment.MpesaReceiptNumber, forStaff);
 
             return Ok(new
             {
@@ -480,7 +484,8 @@ public class PaymentController : ControllerBase
                     paymentId = payment.Id,
                     amountPaid = payment.AmountPaid,
                     balance = payment.Balance,
-                    mpesaReceiptNumber = payment.MpesaReceiptNumber
+                    mpesaReceiptNumber = payment.MpesaReceiptNumber,
+                    outcome
                 }
             });
         }

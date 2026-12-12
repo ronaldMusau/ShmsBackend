@@ -786,9 +786,14 @@ public class PortalComplaintController : ControllerBase
         var tenantId = GetUserId();
         var attempt = await _context.ComplaintCheckoutAttempts.Include(a => a.Complaint)
             .FirstOrDefaultAsync(a => a.CheckoutRequestId == checkoutRequestId);
-        if (attempt == null) return Ok(new { success = true, data = new { attemptStatus = "Processing" } });
+        var now = DateTime.UtcNow;
+        if (attempt == null)
+            return Ok(new { success = true, data = new { attemptStatus = "Processing",
+                outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View("Processing", null, now, now, null, forStaff: false) } });
         if (attempt.Complaint?.TenantId != tenantId) return Forbid();
-        return Ok(new { success = true, data = new { attemptStatus = attempt.AttemptStatus, attempt.ResultDesc, paidAt = attempt.Complaint?.TenantChargePaidAt } });
+        var outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode,
+            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff: false);
+        return Ok(new { success = true, data = new { attemptStatus = attempt.AttemptStatus, attempt.ResultDesc, paidAt = attempt.Complaint?.TenantChargePaidAt, outcome } });
     }
 
     // POST /api/portalcomplaint/charge/mark-timeout/{checkoutRequestId}
@@ -801,10 +806,13 @@ public class PortalComplaintController : ControllerBase
             .FirstOrDefaultAsync(a => a.CheckoutRequestId == checkoutRequestId);
         if (attempt == null) return NotFound(new { success = false, message = "Checkout attempt not found." });
         if (attempt.Complaint?.TenantId != tenantId) return Forbid();
-        if (attempt.ProcessedAt == null && attempt.AttemptStatus == "Processing")
+        if (attempt.ProcessedAt == null && attempt.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing)
         {
-            attempt.AttemptStatus = "Failed";
-            attempt.ResultDesc = "Timed out — no callback received";
+            // The screen stopped waiting. That is NOT a failure: M-Pesa has not answered and the tenant may still
+            // have paid. "Unconfirmed" keeps the block on a second prompt until M-Pesa gives its final answer
+            // (it used to be "Failed", which lifted the block and allowed a second charge).
+            attempt.AttemptStatus = ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed;
+            attempt.ResultDesc = "Still confirming with M-Pesa (the screen stopped waiting)";
             await _context.SaveChangesAsync();
         }
         return Ok(new { success = true, attemptStatus = attempt.AttemptStatus });

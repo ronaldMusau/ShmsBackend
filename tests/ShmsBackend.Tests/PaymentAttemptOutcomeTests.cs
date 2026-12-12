@@ -153,4 +153,40 @@ public class PaymentAttemptOutcomeTests
     [InlineData(null, false)]
     public void IsOpen_blocks_a_new_prompt_only_while_mpesa_has_not_answered(string? status, bool expected)
         => AttemptStatuses.IsOpen(status).Should().Be(expected);
+
+    [Fact]
+    public void Staff_wording_keeps_the_decision_and_speaks_about_the_tenant()
+    {
+        var tenant = PaymentAttemptOutcome.View(AttemptStatuses.Cancelled, "1032", Now.AddSeconds(-30), Now, null, forStaff: false);
+        var staff = PaymentAttemptOutcome.View(AttemptStatuses.Cancelled, "1032", Now.AddSeconds(-30), Now, null, forStaff: true);
+
+        tenant.Message.Should().StartWith("You cancelled");
+        staff.Message.Should().StartWith("The tenant cancelled");
+        staff.IsFinal.Should().Be(tenant.IsFinal);
+        staff.CanRetry.Should().Be(tenant.CanRetry);
+        staff.Kind.Should().Be("Cancelled");
+    }
+
+    [Fact]
+    public void Staff_are_never_told_to_retry_while_mpesa_is_still_confirming()
+    {
+        var staff = PaymentAttemptOutcome.View(AttemptStatuses.Unconfirmed, null, Now.AddMinutes(-5), Now, null, forStaff: true);
+        staff.Kind.Should().Be("Confirming");
+        staff.CanRetry.Should().BeFalse();
+        staff.IsFinal.Should().BeFalse();
+        staff.Message.Should().Contain("Do not send another prompt");
+    }
+
+    [Theory]
+    [InlineData(AttemptStatuses.Processing, null, 30)]
+    [InlineData(AttemptStatuses.Unconfirmed, null, 300)]
+    [InlineData(AttemptStatuses.PaidAtMpesa, "0", 300)]
+    [InlineData(AttemptStatuses.Failed, "1", 60)]
+    [InlineData(AttemptStatuses.Failed, "2001", 60)]
+    [InlineData(AttemptStatuses.Failed, "1037", 60)]
+    public void Staff_messages_never_say_you_to_the_staff_member_about_the_tenants_phone(string status, string? code, int age)
+    {
+        var staff = PaymentAttemptOutcome.View(status, code, Now.AddSeconds(-age), Now, null, forStaff: true);
+        staff.Message.Should().NotContain("your phone").And.NotContain("Your M-Pesa").And.NotContain("your payment");
+    }
 }

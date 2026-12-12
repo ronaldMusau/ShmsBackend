@@ -630,8 +630,13 @@ public class ComplaintController : ControllerBase
     {
         var attempt = await _context.ComplaintCheckoutAttempts.Include(a => a.Complaint)
             .FirstOrDefaultAsync(a => a.CheckoutRequestId == checkoutRequestId);
-        if (attempt == null) return Ok(new { success = true, data = new { attemptStatus = "Processing" } });
-        return Ok(new { success = true, data = new { attemptStatus = attempt.AttemptStatus, attempt.ResultDesc, paidAt = attempt.Complaint?.TenantChargePaidAt } });
+        var now = DateTime.UtcNow;
+        if (attempt == null)
+            return Ok(new { success = true, data = new { attemptStatus = "Processing",
+                outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View("Processing", null, now, now, null, forStaff: true) } });
+        var outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode,
+            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff: true);
+        return Ok(new { success = true, data = new { attemptStatus = attempt.AttemptStatus, attempt.ResultDesc, paidAt = attempt.Complaint?.TenantChargePaidAt, outcome } });
     }
 
     // POST /api/complaint/charge/mark-timeout/{checkoutRequestId}

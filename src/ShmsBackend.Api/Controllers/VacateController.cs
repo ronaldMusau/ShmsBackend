@@ -1930,12 +1930,19 @@ public class VacateController : ControllerBase
             .Include(a => a.VacateSettlement)
             .FirstOrDefaultAsync(a => a.CheckoutRequestId == checkoutRequestId);
 
-        if (attempt == null)
-            return Ok(new { success = true, data = new { attemptStatus = "Processing" } });
-
         var callerRole = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        var forStaff = callerRole != "Tenant";
+        var now = DateTime.UtcNow;
+
+        if (attempt == null)
+            return Ok(new { success = true, data = new { attemptStatus = "Processing",
+                outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View("Processing", null, now, now, null, forStaff) } });
+
         if (callerRole == "Tenant" && attempt.VacateSettlement?.TenantId != GetCallerId())
             return Forbid();
+
+        var outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode,
+            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff);
 
         return Ok(new
         {
@@ -1946,7 +1953,8 @@ public class VacateController : ControllerBase
                 resultCode = attempt.ResultCode,
                 resultDesc = attempt.ResultDesc,
                 settlementId = attempt.VacateSettlementId,
-                paidAt = attempt.VacateSettlement?.PaidAt
+                paidAt = attempt.VacateSettlement?.PaidAt,
+                outcome
             }
         });
     }
