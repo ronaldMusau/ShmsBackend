@@ -70,7 +70,7 @@ public class RewardService : IRewardService
         try
         {
             await _notificationService.SendForcedToUserAsync(tenant.Id.ToString(),
-                $"You earned {points} points! Your new balance is {tenant.PointsBalance} points.", "rewards", "PointsEarned", relatedPaymentId.ToString());
+                $"You earned {points:0.##} points! Your new balance is {tenant.PointsBalance:0.##} points.", "rewards", "PointsEarned", relatedPaymentId.ToString());
         }
         catch (Exception ex)
         {
