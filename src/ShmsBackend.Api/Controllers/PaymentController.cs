@@ -758,8 +758,12 @@ public class PaymentController : ControllerBase
             .Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid)
             .SumAsync(p => p.ServiceChargeAmount ?? 0);
 
+        // Newest activity first: a rent row is created ahead of time, so ordering by CreatedAt alone buried
+        // today's payments on older rows several pages down. Paid rows sort by when they were paid; rows
+        // never paid (overdue) keep their creation time.
         var pagedPayments = await query
-            .OrderByDescending(p => p.CreatedAt)
+            .OrderByDescending(p => p.PaidAt ?? p.CreatedAt)
+            .ThenByDescending(p => p.CreatedAt)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync();
