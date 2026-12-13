@@ -60,7 +60,7 @@ public class PortalPaymentController : ControllerBase
                          || p.PaymentStatus == PaymentTransactionStatus.Overdue))
             .ToList();
 
-        var totalCollected = payments.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid).Sum(p => p.AmountPaid);
+        var totalCollected = payments.Sum(p => p.AmountPaid); // rows here are Paid, PartiallyPaid or Overdue: all money received
         var totalOverdue = payments.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue).Sum(p => p.Balance);
         var totalPaidCount = payments.Count(p => p.PaymentStatus == PaymentTransactionStatus.Paid);
 
@@ -449,7 +449,7 @@ public class PortalPaymentController : ControllerBase
         }
 
         var total = await query.CountAsync();
-        var totalCollected = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid).SumAsync(p => p.AmountPaid);
+        var totalCollected = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid || p.PaymentStatus == PaymentTransactionStatus.Overdue).SumAsync(p => p.AmountPaid);
         var totalPending = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid).SumAsync(p => p.Balance);
         var totalOverdue = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue).SumAsync(p => p.Balance);
         var totalPaidCount = await query.CountAsync(p => p.PaymentStatus == PaymentTransactionStatus.Paid);

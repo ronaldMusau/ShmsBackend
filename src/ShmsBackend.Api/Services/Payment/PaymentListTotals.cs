@@ -19,7 +19,8 @@ public record PaymentListTotals(int Count, decimal Collected, decimal Pending, d
             .Select(g => new
             {
                 Count = g.Count(),
-                Collected = g.Sum(p => p.PaymentStatus == PaymentTransactionStatus.Paid ? p.AmountPaid : 0m),
+                // Collected = every shilling received, including part-payments on rows not yet fully paid.
+                Collected = g.Sum(p => p.PaymentStatus == PaymentTransactionStatus.Paid || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid || p.PaymentStatus == PaymentTransactionStatus.Overdue ? p.AmountPaid : 0m),
                 Pending = g.Sum(p => p.PaymentStatus == PaymentTransactionStatus.Pending
                                   || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid ? p.Balance : 0m),
                 Overdue = g.Sum(p => p.PaymentStatus == PaymentTransactionStatus.Overdue ? p.Balance : 0m),

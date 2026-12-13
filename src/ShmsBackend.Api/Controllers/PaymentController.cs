@@ -629,7 +629,7 @@ public class PaymentController : ControllerBase
                 ? $"{currentTenant.FirstName} {currentTenant.LastName}"
                 : null,
             TenantPhoneNumber = currentTenant?.PhoneNumber,
-            TotalCollected = payments.Where(p => p.Status == "Paid")
+            TotalCollected = payments.Where(p => p.Status is "Paid" or "PartiallyPaid" or "Overdue")
                 .Sum(p => p.AmountPaid),
             TotalPending = payments.Where(p => p.Status == "Pending" || p.Status == "PartiallyPaid")
                 .Sum(p => (decimal)p.Balance),

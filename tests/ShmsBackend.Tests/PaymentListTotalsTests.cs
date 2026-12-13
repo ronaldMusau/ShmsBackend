@@ -47,7 +47,7 @@ public class PaymentListTotalsTests
         var t = await PaymentListTotals.ReadAsync(db.Payments);
 
         t.Count.Should().Be(6);
-        t.Collected.Should().Be(5003m);          // paid rows only
+        t.Collected.Should().Be(5004m);          // all money received: 5,000 + 3 + the 1 part-paid
         t.Pending.Should().Be(5699m);            // 4,999 + 700
         t.Overdue.Should().Be(6250m);            // 6,000 + 250
         t.ServiceCharge.Should().Be(30m);        // 20 + 0 + 10, never the uncollected 30 and 40
@@ -66,5 +66,20 @@ public class PaymentListTotalsTests
 
         t.Count.Should().Be(1);
         t.Collected.Should().Be(900m);
+    }
+
+    [Fact]
+    public async Task Collected_counts_part_payments_on_overdue_rows_but_never_failed_or_cancelled()
+    {
+        using var db = NewDb();
+        db.Payments.AddRange(
+            Row(PaymentTransactionStatus.Overdue, 50m, 200m, null),
+            Row(PaymentTransactionStatus.Failed, 70m, 0m, null),
+            Row(PaymentTransactionStatus.Cancelled, 80m, 0m, null));
+        await db.SaveChangesAsync();
+
+        var t = await PaymentListTotals.ReadAsync(db.Payments);
+
+        t.Collected.Should().Be(50m);
     }
 }

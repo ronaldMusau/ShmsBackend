@@ -160,7 +160,7 @@ public class LandlordController : ControllerBase
             // ── Payments collected summary — mirrors PortalPaymentController.GetLandlordPayments aggregation ──
             var payQuery = _context.Payments.Where(p => p.LandlordId == id && !p.IsDeleted);
             var totalCollected = await payQuery
-                .Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid)
+                .Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid || p.PaymentStatus == PaymentTransactionStatus.Overdue)
                 .SumAsync(p => p.AmountPaid);
             var totalPending = await payQuery
                 .Where(p => p.PaymentStatus == PaymentTransactionStatus.Pending
@@ -263,7 +263,7 @@ public class LandlordController : ControllerBase
                 payQuery = payQuery.Where(p => p.Year == year.Value);
 
             var totalCollected = await payQuery
-                .Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid)
+                .Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid || p.PaymentStatus == PaymentTransactionStatus.Overdue)
                 .SumAsync(p => p.AmountPaid);
             var totalPending = await payQuery
                 .Where(p => p.PaymentStatus == PaymentTransactionStatus.Pending

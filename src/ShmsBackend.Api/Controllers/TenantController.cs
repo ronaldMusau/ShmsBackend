@@ -166,9 +166,7 @@ public class TenantController : ControllerBase
                          || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid
                          || p.PaymentStatus == PaymentTransactionStatus.Overdue)
                 .ToList();
-            var totalCollected = visiblePayments
-                .Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid)
-                .Sum(p => p.AmountPaid);
+            var totalCollected = visiblePayments.Sum(p => p.AmountPaid); // Paid, PartiallyPaid and Overdue rows: all money received
             var totalOverdue = visiblePayments
                 .Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue)
                 .Sum(p => p.Balance);
