@@ -376,10 +376,12 @@ public class PortalAuthService : IPortalAuthService
     {
         try
         {
-            await _tokenBlacklistService.BlacklistTokenAsync(token, TimeSpan.FromHours(24));
-            // End this device's session only; the person's other devices stay signed in.
+            // End this device's session first, so signing out never depends on Redis being up.
+            // The person's other devices stay signed in. Once ended, this access token is refused on the next request.
             if (userId.HasValue && sessionId.HasValue)
                 await _sessions.EndAsync(sessionId.Value, userId.Value, SessionEndReasons.Logout);
+            try { await _tokenBlacklistService.BlacklistTokenAsync(token, TimeSpan.FromHours(24)); }
+            catch (Exception ex) { _logger.LogWarning(ex, "Could not blacklist the access token at logout; the ended session still blocks it"); }
             _logger.LogInformation("Portal user logged out successfully");
             return ApiResponse<string>.SuccessResponse("Logged out successfully", "Logout successful");
         }

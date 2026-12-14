@@ -43,8 +43,8 @@ public class RefreshTokenHashingTests
         return m;
     }
 
-    private static AuthService NewAuthService(ShmsDbContext db, Mock<ITokenService> tokens, Mock<ILoginOtpService>? otp = null)
-        => new(new UnitOfWork(db), tokens.Object, Mock.Of<IEmailService>(), Mock.Of<ITokenBlacklistService>(),
+    private static AuthService NewAuthService(ShmsDbContext db, Mock<ITokenService> tokens, Mock<ILoginOtpService>? otp = null, ITokenBlacklistService? blacklist = null)
+        => new(new UnitOfWork(db), tokens.Object, Mock.Of<IEmailService>(), blacklist ?? Mock.Of<ITokenBlacklistService>(),
             NullLogger<AuthService>.Instance, Mock.Of<FrontendUrls>(), Mock.Of<IWeeklyPasswordService>(), Jwt(),
             Mock.Of<ISecurityEventService>(), (otp ?? new Mock<ILoginOtpService>()).Object, Sessions(db));
 
@@ -153,6 +153,26 @@ public class RefreshTokenHashingTests
         var result = await svc.RefreshTokenAsync(new RefreshTokenDto { RefreshToken = hash });
 
         Assert.False(result.Success);
+    }
+
+    [Fact]
+    public async Task Staff_logout_ends_this_device_even_when_the_blacklist_is_down()
+    {
+        using var db = NewContext();
+        var admin = SeedAdmin(db);
+        SeedSession(db, admin.Id, SessionKinds.Admin, "raw-1");
+        var sessionId = (await db.UserSessions.AsNoTracking().SingleAsync()).Id;
+        var blacklist = new Mock<ITokenBlacklistService>();
+        blacklist.Setup(b => b.BlacklistTokenAsync(It.IsAny<string>(), It.IsAny<TimeSpan?>())).ThrowsAsync(new Exception("Redis down"));
+        var svc = NewAuthService(db, Tokens(), blacklist: blacklist.Object);
+
+        var result = await svc.LogoutAsync("access", admin.Id, sessionId);
+
+        Assert.True(result.Success);
+        var s = await db.UserSessions.AsNoTracking().SingleAsync();
+        Assert.NotNull(s.RevokedAt);
+        Assert.Equal("Logout", s.RevokedReason);
+        Assert.False((await svc.RefreshTokenAsync(new RefreshTokenDto { RefreshToken = "raw-1" })).Success);
     }
 
     // ---- clients (tenant, landlord, agent, explorer) ----
