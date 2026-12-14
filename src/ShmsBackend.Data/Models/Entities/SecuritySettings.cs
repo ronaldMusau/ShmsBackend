@@ -34,6 +34,11 @@ public class SecuritySettings
     public bool AutoDeactivateEnabled { get; set; } = true;
     public int AuthenticatorDeadlineDays { get; set; } = 7;  // staff must activate the authenticator app within this many days or the account is deactivated; 0 = no deadline
 
+    // --- How long a sign-in lasts (sessions per device). Null = the default shown; null also keeps the existing row safe when the columns are added. ---
+    public int? ClientSessionMinutes { get; set; }       // default 120: tenant/agent/landlord/explorer without "Keep me signed in", ends this long after sign-in
+    public int? ClientKeepSignedInDays { get; set; }     // default 30: with "Keep me signed in" ticked
+    public int? StaffSessionMinutes { get; set; }        // default 480: staff always (no tick box for staff)
+
     // --- Where SuperAdmin and Admin may be used from ---
     public bool RestrictPrivilegedIps { get; set; }          // off by default; when on, SuperAdmin/Admin only work from the addresses below
     public string? PrivilegedAllowedIps { get; set; }        // single IPs or ranges (CIDR), separated by commas, spaces or new lines

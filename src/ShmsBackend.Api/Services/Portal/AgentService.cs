@@ -24,9 +24,9 @@ public class AgentService : IAgentService
     private readonly IEmailService _emailService;
     private readonly INotificationService _notificationService;
     private readonly IFrontendUrlService _frontendUrlService;
-    private readonly ITokenBlacklistService _tokenBlacklistService;
     private readonly ShmsDbContext _context;
     private readonly ICacheHelper _cacheHelper;
+    private readonly ShmsBackend.Api.Services.Auth.ISessionStore _sessions;
 
     public AgentService(
         IUnitOfWork unitOfWork,
@@ -34,16 +34,16 @@ public class AgentService : IAgentService
         IEmailService emailService,
         INotificationService notificationService,
         IFrontendUrlService frontendUrlService,
-        ITokenBlacklistService tokenBlacklistService,
         ShmsDbContext context,
-        ICacheHelper cacheHelper)
+        ICacheHelper cacheHelper,
+        ShmsBackend.Api.Services.Auth.ISessionStore sessions)
     {
+        _sessions = sessions;
         _unitOfWork = unitOfWork;
         _logger = logger;
         _emailService = emailService;
         _notificationService = notificationService;
         _frontendUrlService = frontendUrlService;
-        _tokenBlacklistService = tokenBlacklistService;
         _context = context;
         _cacheHelper = cacheHelper;
     }
@@ -80,8 +80,7 @@ public class AgentService : IAgentService
             deleted.PasswordResetAttempts = 0;
             deleted.PasswordResetToken = null;
             deleted.PasswordResetTokenExpiry = null;
-            deleted.RefreshToken = null;
-            deleted.RefreshTokenExpiryTime = null;
+            await _sessions.EndAllAsync(deleted.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.AccountRevived);
             deleted.PendingEmail = null;
 
             deleted.UpdatedAt = DateTime.UtcNow;
@@ -277,6 +276,7 @@ public class AgentService : IAgentService
         agent.IsDeleted = true;
         agent.DeletedAt = DateTime.UtcNow;
         agent.IsActive = false;
+        await _sessions.EndAllAsync(agent.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deleted);
         await _unitOfWork.Agents.UpdateAsync(agent);
         await _unitOfWork.SaveChangesAsync();
 
@@ -294,8 +294,8 @@ public class AgentService : IAgentService
 
         if (!agent.IsActive)
         {
-            if (!string.IsNullOrEmpty(agent.RefreshToken))
-                await _tokenBlacklistService.BlacklistTokenAsync(agent.RefreshToken, TimeSpan.FromDays(30));
+            // Signed out on every device. Re-activating later does not bring an old session back.
+            await _sessions.EndAllAsync(agent.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deactivated);
 
             try
             {

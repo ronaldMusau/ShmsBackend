@@ -21,7 +21,7 @@ public class LandlordService : ILandlordService
     private readonly IEmailService _emailService;
     private readonly INotificationService _notificationService;
     private readonly IFrontendUrlService _frontendUrlService;
-    private readonly ITokenBlacklistService _tokenBlacklistService;
+    private readonly ShmsBackend.Api.Services.Auth.ISessionStore _sessions;
 
     public LandlordService(
         IUnitOfWork unitOfWork,
@@ -29,14 +29,14 @@ public class LandlordService : ILandlordService
         IEmailService emailService,
         INotificationService notificationService,
         IFrontendUrlService frontendUrlService,
-        ITokenBlacklistService tokenBlacklistService)
+        ShmsBackend.Api.Services.Auth.ISessionStore sessions)
     {
+        _sessions = sessions;
         _unitOfWork = unitOfWork;
         _logger = logger;
         _emailService = emailService;
         _notificationService = notificationService;
         _frontendUrlService = frontendUrlService;
-        _tokenBlacklistService = tokenBlacklistService;
     }
 
     public async Task<Landlord> CreateAsync(CreateLandlordDto dto)
@@ -67,8 +67,7 @@ public class LandlordService : ILandlordService
             deleted.PasswordResetAttempts = 0;
             deleted.PasswordResetToken = null;
             deleted.PasswordResetTokenExpiry = null;
-            deleted.RefreshToken = null;
-            deleted.RefreshTokenExpiryTime = null;
+            await _sessions.EndAllAsync(deleted.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.AccountRevived);
             deleted.PendingEmail = null;
 
             deleted.UpdatedAt = DateTime.UtcNow;
@@ -220,6 +219,7 @@ public class LandlordService : ILandlordService
         landlord.IsDeleted = true;
         landlord.DeletedAt = DateTime.UtcNow;
         landlord.IsActive = false;
+        await _sessions.EndAllAsync(landlord.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deleted);
         await _unitOfWork.Landlords.UpdateAsync(landlord);
         await _unitOfWork.SaveChangesAsync();
 
@@ -237,8 +237,8 @@ public class LandlordService : ILandlordService
 
         if (!landlord.IsActive)
         {
-            if (!string.IsNullOrEmpty(landlord.RefreshToken))
-                await _tokenBlacklistService.BlacklistTokenAsync(landlord.RefreshToken, TimeSpan.FromDays(30));
+            // Signed out on every device. Re-activating later does not bring an old session back.
+            await _sessions.EndAllAsync(landlord.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deactivated);
 
             try
             {

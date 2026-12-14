@@ -15,6 +15,8 @@ namespace ShmsBackend.Api.Services.Auth;
 
 public class TokenService : ITokenService
 {
+    public const string SessionClaim = "shms_sid";   // own name: "sid" would be remapped to ClaimTypes.Sid on the way in
+
     private readonly JwtOptions _jwtOptions;
     private readonly ILogger<TokenService> _logger;
 
@@ -24,7 +26,7 @@ public class TokenService : ITokenService
         _logger = logger;
     }
 
-    public string GenerateAccessToken(Guid userId, string email, UserType userType)
+    public string GenerateAccessToken(Guid userId, string email, UserType userType, Guid? sessionId = null)
     {
         var claims = new List<Claim>
         {
@@ -34,13 +36,16 @@ public class TokenService : ITokenService
             new Claim("user_type", userType.ToString()),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+        // The device session this token belongs to: lets logout end only this device, and lets a session that was
+        // ended elsewhere stop working on the next request.
+        if (sessionId.HasValue) claims.Add(new Claim(SessionClaim, sessionId.Value.ToString()));
 
         _logger.LogInformation("Generated admin access token for {Email} as {UserType}", email, userType);
 
         return BuildToken(claims, _jwtOptions.AdminAccessTokenExpirationMinutes);
     }
 
-    public string GeneratePortalAccessToken(Guid userId, string email, PortalUserType portalUserType)
+    public string GeneratePortalAccessToken(Guid userId, string email, PortalUserType portalUserType, Guid? sessionId = null)
     {
         var claims = new List<Claim>
         {
@@ -50,6 +55,9 @@ public class TokenService : ITokenService
             new Claim("portal_user_type", portalUserType.ToString()),
             new Claim(JwtRegisteredClaimNames.Jti, Guid.NewGuid().ToString())
         };
+        // The device session this token belongs to: lets logout end only this device, and lets a session that was
+        // ended elsewhere stop working on the next request.
+        if (sessionId.HasValue) claims.Add(new Claim(SessionClaim, sessionId.Value.ToString()));
 
         _logger.LogInformation("Generated portal access token for {Email} as {PortalUserType}", email, portalUserType);
 

@@ -98,6 +98,8 @@ public class SecurityEventService : ISecurityEventService
             {
                 using var scope = _scopes.CreateScope();
                 var db = scope.ServiceProvider.GetRequiredService<ShmsDbContext>();
+                // Same scope, so the same DbContext: the sessions end in the same save as the deactivation.
+                var sessions = scope.ServiceProvider.GetRequiredService<ShmsBackend.Api.Services.Auth.ISessionStore>();
 
                 var admin = await db.Admins.FirstOrDefaultAsync(a => a.Id == id);
                 if (admin != null)
@@ -107,8 +109,7 @@ public class SecurityEventService : ISecurityEventService
                     {
                         role = "Staff";
                         admin.IsActive = false;
-                        admin.RefreshToken = null;
-                        admin.RefreshTokenExpiryTime = null;
+                        await sessions.EndAllAsync(admin.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Admin, ShmsBackend.Api.Services.Auth.SessionEndReasons.SecurityLock);
                         await db.SaveChangesAsync();
                         done = true;
                     }
@@ -120,8 +121,7 @@ public class SecurityEventService : ISecurityEventService
                     {
                         role = "Portal user";
                         portal.IsActive = false;
-                        portal.RefreshToken = null;
-                        portal.RefreshTokenExpiryTime = null;
+                        await sessions.EndAllAsync(portal.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.SecurityLock);
                         await db.SaveChangesAsync();
                         done = true;
                     }

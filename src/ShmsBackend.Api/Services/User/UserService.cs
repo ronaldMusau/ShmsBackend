@@ -22,14 +22,17 @@ public class UserService : IUserService
     private readonly ILogger<UserService> _logger;
     private readonly IFrontendUrlService _frontendUrlService;
     private readonly INotificationService _notificationService;
+    private readonly ShmsBackend.Api.Services.Auth.ISessionStore _sessions;
 
     public UserService(
         IUnitOfWork unitOfWork,
         IEmailService emailService,
         ILogger<UserService> logger,
         IFrontendUrlService frontendUrlService,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        ShmsBackend.Api.Services.Auth.ISessionStore sessions)
     {
+        _sessions = sessions;
         _unitOfWork = unitOfWork;
         _emailService = emailService;
         _logger = logger;
@@ -381,6 +384,7 @@ public class UserService : IUserService
         user.IsDeleted = true;
         user.DeletedAt = DateTime.UtcNow;
         user.IsActive = false;
+        await _sessions.EndAllAsync(user.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Admin, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deleted);
         await _unitOfWork.Admins.UpdateAsync(user);
         await _unitOfWork.SaveChangesAsync();
 
@@ -404,6 +408,8 @@ public class UserService : IUserService
 
         user.IsActive = !user.IsActive;
         if (user.IsActive && user.TotpEnabledAt == null) user.AuthenticatorGraceFrom = DateTime.UtcNow;
+        // Deactivated staff are signed out on every device; re-activating later does not bring an old session back.
+        if (!user.IsActive) await _sessions.EndAllAsync(user.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Admin, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deactivated);
         user.UpdatedAt = DateTime.UtcNow;
 
         await _unitOfWork.Admins.UpdateAsync(user);

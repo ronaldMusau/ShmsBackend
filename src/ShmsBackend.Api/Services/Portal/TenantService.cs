@@ -26,11 +26,11 @@ public class TenantService : ITenantService
     private readonly IEmailService _emailService;
     private readonly INotificationService _notificationService;
     private readonly IFrontendUrlService _frontendUrlService;
-    private readonly ITokenBlacklistService _tokenBlacklistService;
     private readonly IAgreementService _agreementService;
     private readonly IPaymentService _paymentService;
     private readonly ShmsDbContext _context;
     private readonly ICacheHelper _cacheHelper;
+    private readonly ShmsBackend.Api.Services.Auth.ISessionStore _sessions;
 
     public TenantService(
         IUnitOfWork unitOfWork,
@@ -38,18 +38,18 @@ public class TenantService : ITenantService
         IEmailService emailService,
         INotificationService notificationService,
         IFrontendUrlService frontendUrlService,
-        ITokenBlacklistService tokenBlacklistService,
         IAgreementService agreementService,
         IPaymentService paymentService,
         ShmsDbContext context,
-        ICacheHelper cacheHelper)
+        ICacheHelper cacheHelper,
+        ShmsBackend.Api.Services.Auth.ISessionStore sessions)
     {
+        _sessions = sessions;
         _unitOfWork = unitOfWork;
         _logger = logger;
         _emailService = emailService;
         _notificationService = notificationService;
         _frontendUrlService = frontendUrlService;
-        _tokenBlacklistService = tokenBlacklistService;
         _agreementService = agreementService;
         _paymentService = paymentService;
         _context = context;
@@ -149,8 +149,7 @@ public class TenantService : ITenantService
             deleted.PasswordResetAttempts = 0;
             deleted.PasswordResetToken = null;
             deleted.PasswordResetTokenExpiry = null;
-            deleted.RefreshToken = null;
-            deleted.RefreshTokenExpiryTime = null;
+            await _sessions.EndAllAsync(deleted.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.AccountRevived);
             deleted.PendingEmail = null;
 
             // LeaseStartMonth/LeaseStartYear: mirror the fresh-signup branch's exact derivation
@@ -645,6 +644,7 @@ public class TenantService : ITenantService
             tenant.IsDeleted = true;
             tenant.DeletedAt = DateTime.UtcNow;
             tenant.IsActive = false;
+            await _sessions.EndAllAsync(tenant.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deleted);
             await _context.SaveChangesAsync();
             await _cacheHelper.InvalidatePublicListingsCacheAsync();
             return true;
@@ -676,6 +676,7 @@ public class TenantService : ITenantService
         tenant.DeletedAt = DateTime.UtcNow;
         tenant.IsActive = false;
         tenant.PointsBalance = 0;
+        await _sessions.EndAllAsync(tenant.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deleted);
 
         await _unitOfWork.SaveChangesAsync();
         await _cacheHelper.InvalidatePublicListingsCacheAsync();
@@ -694,8 +695,8 @@ public class TenantService : ITenantService
 
         if (!tenant.IsActive)
         {
-            if (!string.IsNullOrEmpty(tenant.RefreshToken))
-                await _tokenBlacklistService.BlacklistTokenAsync(tenant.RefreshToken, TimeSpan.FromDays(30));
+            // Signed out on every device. Re-activating later does not bring an old session back.
+            await _sessions.EndAllAsync(tenant.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deactivated);
 
             try
             {

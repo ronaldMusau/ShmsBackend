@@ -21,14 +21,17 @@ public class VacateClosureService
     private readonly IEmailService _emailService;
     private readonly ICacheHelper _cacheHelper;
     private readonly ILogger<VacateClosureService> _logger;
+    private readonly ShmsBackend.Api.Services.Auth.ISessionStore _sessions;
 
     public VacateClosureService(
         ShmsDbContext context,
         INotificationService notificationService,
         IEmailService emailService,
         ICacheHelper cacheHelper,
-        ILogger<VacateClosureService> logger)
+        ILogger<VacateClosureService> logger,
+        ShmsBackend.Api.Services.Auth.ISessionStore sessions)
     {
+        _sessions = sessions;
         _context = context;
         _notificationService = notificationService;
         _emailService = emailService;
@@ -143,9 +146,8 @@ public class VacateClosureService
         tenant.IsDeleted = true;
         tenant.DeletedAt = DateTime.UtcNow;
         tenant.IsActive = false;
-        // Revoke the session so the vacated tenant cannot refresh into the portal.
-        tenant.RefreshToken = null;
-        tenant.RefreshTokenExpiryTime = null;
+        // End every session so the vacated tenant cannot refresh into the portal on any device.
+        await _sessions.EndAllAsync(tenant.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.TenancyEnded);
 
         vacateRequest.ClosedAt = DateTime.UtcNow;
         vacateRequest.ClosedByAdminId = closedByAdminId;

@@ -35,6 +35,7 @@ public class PortalAuthService : IPortalAuthService
     private readonly ILogger<PortalAuthService> _logger;
     private readonly JwtOptions _jwtOptions;
     private readonly ShmsDbContext _context;
+    private readonly ISessionStore _sessions;
 
     public PortalAuthService(
         IUnitOfWork unitOfWork,
@@ -47,8 +48,10 @@ public class PortalAuthService : IPortalAuthService
         IAgreementService agreementService,
         ILogger<PortalAuthService> logger,
         IOptions<JwtOptions> jwtOptions,
-        ShmsDbContext context)
+        ShmsDbContext context,
+        ISessionStore sessions)
     {
+        _sessions = sessions;
         _unitOfWork = unitOfWork;
         _tokenService = tokenService;
         _emailService = emailService;
@@ -165,12 +168,13 @@ public class PortalAuthService : IPortalAuthService
 
             user.FailedLoginAttempts = 0;
 
+            // One session per device: signing in here never ends the session on the person's other devices.
+            // "Keep me signed in" ticked = long session (30 days by default); not ticked = short (2 hours by default).
+            var session = await _sessions.CreateAsync(user.Id, SessionKinds.Portal, dto.KeepSignedIn);
             var accessToken = _tokenService.GeneratePortalAccessToken(
-                user.Id, user.Email, user.PortalUserType);
-            var refreshToken = _tokenService.GenerateRefreshToken();
+                user.Id, user.Email, user.PortalUserType, session.SessionId);
+            var refreshToken = session.RawToken;
 
-            user.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(refreshToken);
-            user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
             await _unitOfWork.PortalUsers.UpdateAsync(user);
             await _unitOfWork.SaveChangesAsync();
 
@@ -313,40 +317,37 @@ public class PortalAuthService : IPortalAuthService
         try
         {
             // only the hash of a refresh token is stored, so a copy of the database cannot be used to keep a session alive
-            var presentedHash = ShmsBackend.Api.Common.RefreshTokenHash.Of(dto.RefreshToken);
-            var user = await _unitOfWork.PortalUsers.GetFirstOrDefaultAsync(
-                u => u.RefreshToken == presentedHash);
-
-            if (user == null)
+            var found = await _sessions.FindForRenewalAsync(dto.RefreshToken, SessionKinds.Portal);
+            switch (found.Status)
             {
-                _logger.LogWarning("Portal refresh: invalid refresh token");
-                return ApiResponse<PortalAuthResponse>.FailureResponse("Invalid refresh token.");
+                case SessionLookupStatus.Ok:
+                    break;
+                case SessionLookupStatus.JustRotated:
+                    return ApiResponse<PortalAuthResponse>.FailureResponse("Session renewed in another tab.");
+                case SessionLookupStatus.Expired:
+                    _logger.LogInformation("Portal session ended (time up)");
+                    return ApiResponse<PortalAuthResponse>.FailureResponse("Your session ended. Please sign in again.");
+                default:
+                    _logger.LogWarning("Portal refresh refused: {Status}", found.Status);
+                    return ApiResponse<PortalAuthResponse>.FailureResponse("Your session ended. Please sign in again.");
             }
 
-            if (user is Data.Models.Entities.Portal.Tenant leavingT
-                && leavingT.TenantStatus == Data.Models.Enums.TenantStatus.SettlingVacate)
-                return ApiResponse<PortalAuthResponse>.FailureResponse("Account is no longer active.");
+            var session = found.Session!;
+            var user = await _unitOfWork.PortalUsers.GetFirstOrDefaultAsync(u => u.Id == session.UserId);
 
-            if (!user.IsActive || user.IsDeleted || user.IsLockedOut)
+            var tenancyEnded = user is Data.Models.Entities.Portal.Tenant leavingT
+                && leavingT.TenantStatus == Data.Models.Enums.TenantStatus.SettlingVacate;
+            if (user == null || tenancyEnded || !user.IsActive || user.IsDeleted || user.IsLockedOut)
             {
-                _logger.LogWarning("Portal refresh token used for inactive/locked/deleted account: {Email}", ShmsBackend.Api.Common.LogMask.Email(user.Email));
+                _logger.LogWarning("Portal refresh for an account that is no longer active: {UserId}", session.UserId);
+                _sessions.End(session, tenancyEnded ? SessionEndReasons.TenancyEnded : SessionEndReasons.AccountInactive);
+                await _unitOfWork.SaveChangesAsync();
                 return ApiResponse<PortalAuthResponse>.FailureResponse("Account is no longer active.");
-            }
-
-            if (user.RefreshTokenExpiryTime == null || user.RefreshTokenExpiryTime < DateTime.UtcNow)
-            {
-                _logger.LogWarning("Portal refresh: expired refresh token for {Email}", ShmsBackend.Api.Common.LogMask.Email(user.Email));
-                return ApiResponse<PortalAuthResponse>.FailureResponse(
-                    "Refresh token has expired. Please log in again.");
             }
 
             var accessToken = _tokenService.GeneratePortalAccessToken(
-                user.Id, user.Email, user.PortalUserType);
-            var newRefreshToken = _tokenService.GenerateRefreshToken();
-
-            user.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(newRefreshToken);
-            user.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
-            await _unitOfWork.PortalUsers.UpdateAsync(user);
+                user.Id, user.Email, user.PortalUserType, session.Id);
+            var newRefreshToken = _sessions.Renew(session);   // the end time of the session never moves
             await _unitOfWork.SaveChangesAsync();
 
             _logger.LogInformation("Portal token refreshed for {Email}", ShmsBackend.Api.Common.LogMask.Email(user.Email));
@@ -371,11 +372,14 @@ public class PortalAuthService : IPortalAuthService
         }
     }
 
-    public async Task<ApiResponse<string>> LogoutAsync(string token)
+    public async Task<ApiResponse<string>> LogoutAsync(string token, Guid? userId = null, Guid? sessionId = null)
     {
         try
         {
             await _tokenBlacklistService.BlacklistTokenAsync(token, TimeSpan.FromHours(24));
+            // End this device's session only; the person's other devices stay signed in.
+            if (userId.HasValue && sessionId.HasValue)
+                await _sessions.EndAsync(sessionId.Value, userId.Value, SessionEndReasons.Logout);
             _logger.LogInformation("Portal user logged out successfully");
             return ApiResponse<string>.SuccessResponse("Logged out successfully", "Logout successful");
         }
@@ -477,6 +481,8 @@ public class PortalAuthService : IPortalAuthService
             user.FailedLoginAttempts = 0;
             user.IsLockedOut = false;
             user.UpdatedAt = DateTime.UtcNow;
+            // A reset is often done because someone else got in: sign the account out on every device.
+            await _sessions.EndAllAsync(user.Id, SessionKinds.Portal, SessionEndReasons.PasswordReset);
 
             await _unitOfWork.PortalUsers.UpdateAsync(user);
             await _unitOfWork.SaveChangesAsync();

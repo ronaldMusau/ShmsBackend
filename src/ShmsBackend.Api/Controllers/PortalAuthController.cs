@@ -109,7 +109,10 @@ public class PortalAuthController : ControllerBase
             .ToString()
             .Replace("Bearer ", string.Empty);
 
-        var result = await _portalAuthService.LogoutAsync(token);
+
+        Guid? userId = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : null;
+        Guid? sessionId = Guid.TryParse(User.FindFirst(ShmsBackend.Api.Services.Auth.TokenService.SessionClaim)?.Value, out var sid) ? sid : null;
+        var result = await _portalAuthService.LogoutAsync(token, userId, sessionId);
         if (!result.Success)
             return BadRequest(result);
 

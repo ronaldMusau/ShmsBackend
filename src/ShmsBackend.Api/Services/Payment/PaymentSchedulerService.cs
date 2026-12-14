@@ -1,3 +1,4 @@
+using ShmsBackend.Api.Services.Auth;
 using ShmsBackend.Api.Services.Email;
 using ShmsBackend.Data.Context;
 using Microsoft.EntityFrameworkCore;
@@ -161,13 +162,13 @@ public class PaymentSchedulerService : BackgroundService
             .ToListAsync();
 
         var toFlip = tenants.Where(t => vacatingTenantIds.Contains(t.Id)).ToList();
+        var sessions = scope.ServiceProvider.GetRequiredService<ISessionStore>();   // same scope, same DbContext
 
         foreach (var tenant in toFlip)
         {
             tenant.TenantStatus = TenantStatus.SettlingVacate;
             // Portal access ends with the move-out month; balances are settled by staff on their behalf.
-            tenant.RefreshToken = null;
-            tenant.RefreshTokenExpiryTime = null;
+            await sessions.EndAllAsync(tenant.Id, SessionKinds.Portal, SessionEndReasons.TenancyEnded);
         }
 
         if (toFlip.Count > 0)

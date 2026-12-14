@@ -23,8 +23,8 @@ namespace ShmsBackend.Tests;
 
 /// <summary>
 /// Refresh tokens must never sit in the database as the token itself. The person keeps the real token; the database keeps only its
-/// hash, so a copy of the database cannot be used to keep a session alive. These tests go through the public sign-in and refresh
-/// methods only, with an in-memory database, so no real account is touched.
+/// hash (in UserSessions, one row per device), so a copy of the database cannot be used to keep a session alive. These tests go
+/// through the public sign-in and refresh methods only, with an in-memory database, so no real account is touched.
 /// </summary>
 public class RefreshTokenHashingTests
 {
@@ -38,20 +38,34 @@ public class RefreshTokenHashingTests
         var queue = new Queue<string>(refreshTokensInOrder);
         var m = new Mock<ITokenService>();
         m.Setup(t => t.GenerateRefreshToken()).Returns(() => queue.Dequeue());
-        m.Setup(t => t.GenerateAccessToken(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<ShmsBackend.Data.Enums.UserType>())).Returns("access");
-        m.Setup(t => t.GeneratePortalAccessToken(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<ShmsBackend.Data.Enums.PortalUserType>())).Returns("access");
+        m.Setup(t => t.GenerateAccessToken(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<ShmsBackend.Data.Enums.UserType>(), It.IsAny<Guid?>())).Returns("access");
+        m.Setup(t => t.GeneratePortalAccessToken(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<ShmsBackend.Data.Enums.PortalUserType>(), It.IsAny<Guid?>())).Returns("access");
         return m;
     }
 
     private static AuthService NewAuthService(ShmsDbContext db, Mock<ITokenService> tokens, Mock<ILoginOtpService>? otp = null)
         => new(new UnitOfWork(db), tokens.Object, Mock.Of<IEmailService>(), Mock.Of<ITokenBlacklistService>(),
             NullLogger<AuthService>.Instance, Mock.Of<FrontendUrls>(), Mock.Of<IWeeklyPasswordService>(), Jwt(),
-            Mock.Of<ISecurityEventService>(), (otp ?? new Mock<ILoginOtpService>()).Object);
+            Mock.Of<ISecurityEventService>(), (otp ?? new Mock<ILoginOtpService>()).Object, Sessions(db));
 
     private static PortalAuthService NewPortalService(ShmsDbContext db, Mock<ITokenService> tokens)
         => new(new UnitOfWork(db), tokens.Object, Mock.Of<IEmailService>(), Mock.Of<INotificationService>(), Mock.Of<ITokenBlacklistService>(),
             Mock.Of<FrontendUrls>(), Mock.Of<IWeeklyClientPasswordService>(), Mock.Of<IAgreementService>(),
-            NullLogger<PortalAuthService>.Instance, Jwt(), db);
+            NullLogger<PortalAuthService>.Instance, Jwt(), db, Sessions(db));
+
+    private static SessionStore Sessions(ShmsDbContext db)
+        => new(db, new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()), Mock.Of<ISecurityEventService>());
+
+    /// <summary>An open session on its own device whose current refresh token is <paramref name="raw"/>.</summary>
+    private static void SeedSession(ShmsDbContext db, Guid userId, string kind, string raw)
+    {
+        db.UserSessions.Add(new UserSession
+        {
+            Id = Guid.NewGuid(), UserId = userId, UserKind = kind, TokenHash = RefreshTokenHash.Of(raw),
+            CreatedAt = DateTime.UtcNow, LastUsedAt = DateTime.UtcNow, ExpiresAt = DateTime.UtcNow.AddHours(2)
+        });
+        db.SaveChanges();
+    }
 
     private static SuperAdmin SeedAdmin(ShmsDbContext db, string? storedRefresh = null)
     {
@@ -97,30 +111,33 @@ public class RefreshTokenHashingTests
         var otp = new Mock<ILoginOtpService>();
         otp.Setup(o => o.VerifyAsync(It.IsAny<Guid>(), It.IsAny<string>(), It.IsAny<string?>()))
             .ReturnsAsync(new OtpVerify(OtpResult.Ok, admin, 0, Kind: 1));
-        var svc = NewAuthService(db, Tokens("raw-1"), otp);
+        var svc = NewAuthService(db, Tokens(), otp);
 
         var result = await svc.VerifyLoginOtpAsync(new VerifyLoginOtpDto { ChallengeId = Guid.NewGuid(), Code = "123456" }, "127.0.0.1");
 
         Assert.True(result.Success);
-        Assert.Equal("raw-1", result.Data!.RefreshToken);
-        var stored = (await db.SuperAdmins.AsNoTracking().SingleAsync()).RefreshToken;
-        Assert.Equal(RefreshTokenHash.Of("raw-1"), stored);
-        Assert.NotEqual("raw-1", stored);
+        var raw = result.Data!.RefreshToken;
+        var session = await db.UserSessions.AsNoTracking().SingleAsync();
+        Assert.Equal(RefreshTokenHash.Of(raw), session.TokenHash);
+        Assert.NotEqual(raw, session.TokenHash);
+        Assert.Equal(admin.Id, session.UserId);
+        Assert.Equal(SessionKinds.Admin, session.UserKind);
+        Assert.Null((await db.SuperAdmins.AsNoTracking().SingleAsync()).RefreshToken);   // the old single slot is no longer written
     }
 
     [Fact]
     public async Task Staff_refresh_works_once_then_the_old_token_is_refused()
     {
         using var db = NewContext();
-        SeedAdmin(db, RefreshTokenHash.Of("raw-1"));
-        var svc = NewAuthService(db, Tokens("raw-2"));
+        var admin = SeedAdmin(db);
+        SeedSession(db, admin.Id, SessionKinds.Admin, "raw-1");
+        var svc = NewAuthService(db, Tokens());
 
         var first = await svc.RefreshTokenAsync(new RefreshTokenDto { RefreshToken = "raw-1" });
         var again = await svc.RefreshTokenAsync(new RefreshTokenDto { RefreshToken = "raw-1" });
 
         Assert.True(first.Success);
-        Assert.Equal("raw-2", first.Data!.RefreshToken);
-        Assert.Equal(RefreshTokenHash.Of("raw-2"), (await db.SuperAdmins.AsNoTracking().SingleAsync()).RefreshToken);
+        Assert.Equal(RefreshTokenHash.Of(first.Data!.RefreshToken), (await db.UserSessions.AsNoTracking().SingleAsync()).TokenHash);
         Assert.False(again.Success);
     }
 
@@ -129,8 +146,9 @@ public class RefreshTokenHashingTests
     {
         using var db = NewContext();
         var hash = RefreshTokenHash.Of("raw-1");
-        SeedAdmin(db, hash);
-        var svc = NewAuthService(db, Tokens("raw-2"));
+        var admin = SeedAdmin(db);
+        SeedSession(db, admin.Id, SessionKinds.Admin, "raw-1");
+        var svc = NewAuthService(db, Tokens());
 
         var result = await svc.RefreshTokenAsync(new RefreshTokenDto { RefreshToken = hash });
 
@@ -143,15 +161,15 @@ public class RefreshTokenHashingTests
     public async Task Client_refresh_works_once_then_the_old_token_is_refused()
     {
         using var db = NewContext();
-        SeedLandlord(db, RefreshTokenHash.Of("raw-1"));
-        var svc = NewPortalService(db, Tokens("raw-2"));
+        var landlord = SeedLandlord(db);
+        SeedSession(db, landlord.Id, SessionKinds.Portal, "raw-1");
+        var svc = NewPortalService(db, Tokens());
 
         var first = await svc.RefreshTokenAsync(new PortalRefreshTokenDto { RefreshToken = "raw-1" });
         var again = await svc.RefreshTokenAsync(new PortalRefreshTokenDto { RefreshToken = "raw-1" });
 
         Assert.True(first.Success);
-        Assert.Equal("raw-2", first.Data!.RefreshToken);
-        Assert.Equal(RefreshTokenHash.Of("raw-2"), (await db.Landlords.AsNoTracking().SingleAsync()).RefreshToken);
+        Assert.Equal(RefreshTokenHash.Of(first.Data!.RefreshToken), (await db.UserSessions.AsNoTracking().SingleAsync()).TokenHash);
         Assert.False(again.Success);
     }
 
@@ -160,8 +178,9 @@ public class RefreshTokenHashingTests
     {
         using var db = NewContext();
         var hash = RefreshTokenHash.Of("raw-1");
-        SeedLandlord(db, hash);
-        var svc = NewPortalService(db, Tokens("raw-2"));
+        var landlord = SeedLandlord(db);
+        SeedSession(db, landlord.Id, SessionKinds.Portal, "raw-1");
+        var svc = NewPortalService(db, Tokens());
 
         var result = await svc.RefreshTokenAsync(new PortalRefreshTokenDto { RefreshToken = hash });
 
@@ -169,14 +188,14 @@ public class RefreshTokenHashingTests
     }
 
     [Fact]
-    public async Task Client_refresh_refuses_an_old_unhashed_token_left_over_from_before_the_change()
+    public async Task Client_refresh_refuses_a_token_left_in_the_old_single_slot()
     {
         using var db = NewContext();
-        SeedLandlord(db, "legacy-plain-token");
-        var svc = NewPortalService(db, Tokens("raw-2"));
+        SeedLandlord(db, RefreshTokenHash.Of("legacy-token"));   // before sessions per device, the token lived on the user row
+        var svc = NewPortalService(db, Tokens());
 
-        var result = await svc.RefreshTokenAsync(new PortalRefreshTokenDto { RefreshToken = "legacy-plain-token" });
+        var result = await svc.RefreshTokenAsync(new PortalRefreshTokenDto { RefreshToken = "legacy-token" });
 
-        Assert.False(result.Success);   // the person signs in again once; the plain value is never trusted
+        Assert.False(result.Success);   // only UserSessions counts now; the person signs in again once
     }
 }

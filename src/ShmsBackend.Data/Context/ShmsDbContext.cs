@@ -60,6 +60,7 @@ public class ShmsDbContext : DbContext
     public DbSet<BlockedIp> BlockedIps { get; set; }
     public DbSet<LoginActivity> LoginActivities { get; set; }
     public DbSet<LoginChallenge> LoginChallenges { get; set; }
+    public DbSet<UserSession> UserSessions { get; set; }
     public DbSet<AdminRecoveryCode> AdminRecoveryCodes { get; set; }
     public DbSet<NotificationPreference> NotificationPreferences { get; set; }
     public DbSet<PushSubscription> PushSubscriptions { get; set; }
@@ -474,6 +475,22 @@ public class ShmsDbContext : DbContext
         });
 
         // ── PushSubscription Configuration ──────────────────────────────────
+        // One row per signed-in device (sessions per device, 13 Dec 2026).
+        modelBuilder.Entity<UserSession>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.UserKind).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.TokenHash).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.PreviousTokenHash).HasMaxLength(64);
+            entity.Property(e => e.DeviceId).HasMaxLength(64);
+            entity.Property(e => e.DeviceName).HasMaxLength(120);
+            entity.Property(e => e.IpAddress).HasMaxLength(45);
+            entity.Property(e => e.RevokedReason).HasMaxLength(40);
+            entity.HasIndex(e => e.TokenHash).IsUnique();
+            entity.HasIndex(e => e.PreviousTokenHash);
+            entity.HasIndex(e => new { e.UserId, e.UserKind, e.RevokedAt });
+        });
+
         modelBuilder.Entity<PushSubscription>(entity =>
         {
             entity.HasKey(e => e.Id);

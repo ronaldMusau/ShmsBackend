@@ -81,6 +81,9 @@ builder.Services.AddScoped<IUnitOfWork, UnitOfWork>();
 builder.Services.AddScoped<IUserService, UserService>();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IPortalAuthService, PortalAuthService>();
+// One row per signed-in device (UserSessions). Every sign-in, renewal and sign-out goes through this.
+builder.Services.AddHttpContextAccessor();
+builder.Services.AddScoped<ISessionStore, SessionStore>();
 
 // Weekly shared password — singleton in-memory plaintext cache + scoped service + hourly rotation scheduler
 builder.Services.AddSingleton<IWeeklyPasswordPlaintextCache, WeeklyPasswordPlaintextCache>();
@@ -261,7 +264,24 @@ builder.Services.AddAuthentication(options =>
                       || await db.PortalUsers.AsNoTracking().AnyAsync(u => u.Id == userId && u.IsActive && !u.IsDeleted && !u.IsLockedOut);
                 cache.Set(cacheKey, active, TimeSpan.FromSeconds(60));
             }
-            if (!active) context.Fail("Account is not active");
+            if (!active) { context.Fail("Account is not active"); return; }
+
+            // The device session must still be open: logging out, "sign out everywhere", deactivation and the session's
+            // end time all stop the access token on the next request (within the 60-second cache), not at token expiry.
+            // Tokens issued before sessions existed carry no session id and simply run out (60 minutes at most).
+            var sidValue = context.Principal?.FindFirstValue(TokenService.SessionClaim);
+            if (sidValue != null)
+            {
+                if (!Guid.TryParse(sidValue, out var sid)) { context.Fail("Invalid token"); return; }
+                var sidKey = SessionStore.OpenCacheKey(sid);
+                if (!cache.TryGetValue(sidKey, out bool open))
+                {
+                    var sessions = context.HttpContext.RequestServices.GetRequiredService<ISessionStore>();
+                    open = await sessions.IsOpenAsync(sid);
+                    cache.Set(sidKey, open, TimeSpan.FromSeconds(60));
+                }
+                if (!open) context.Fail("Session ended");
+            }
         }
     };
 });
@@ -603,7 +623,9 @@ if (args.Length == 2 && args[0] == "reset-superadmin-authenticator")
     var target = await db.Admins.FirstOrDefaultAsync(a => a.Email.ToLower() == email && a.UserType == ShmsBackend.Data.Enums.UserType.SuperAdmin && !a.IsDeleted);
     if (target == null) { Console.WriteLine("No SuperAdmin account with that email."); return; }
     target.TotpSecretEnc = null; target.TotpEnabledAt = null; target.TotpLastStep = 0;
-    target.RefreshToken = null; target.RefreshTokenExpiryTime = null; target.RecoveryRequestedAt = null;
+    target.RecoveryRequestedAt = null;
+    // Signed out on every device: whoever holds the old phone must not stay in.
+    await scope.ServiceProvider.GetRequiredService<ISessionStore>().EndAllAsync(target.Id, SessionKinds.Admin, SessionEndReasons.AuthenticatorReset);
     db.AdminRecoveryCodes.RemoveRange(db.AdminRecoveryCodes.Where(r => r.AdminId == target.Id));
     foreach (var c in db.LoginChallenges.Where(c => c.AdminId == target.Id && c.UsedAt == null && !c.Burned)) c.Burned = true;
     await db.SaveChangesAsync();

@@ -16,8 +16,9 @@ public class SecurityCenterController : ControllerBase
     private readonly ShmsDbContext _db;
     private readonly IThreatGuard _guard;
     private readonly ISecurityEventService _events;
-    public SecurityCenterController(ShmsDbContext db, IThreatGuard guard, ISecurityEventService events)
-    { _db = db; _guard = guard; _events = events; }
+    private readonly ShmsBackend.Api.Services.Auth.ISessionStore _sessions;
+    public SecurityCenterController(ShmsDbContext db, IThreatGuard guard, ISecurityEventService events, ShmsBackend.Api.Services.Auth.ISessionStore sessions)
+    { _db = db; _guard = guard; _events = events; _sessions = sessions; }
 
     private string Me => User.FindFirstValue(ClaimTypes.NameIdentifier) ?? "";
 
@@ -50,6 +51,10 @@ public class SecurityCenterController : ControllerBase
         public int AccountStrikesBeforeDeactivate { get; set; }
         public bool AutoDeactivateEnabled { get; set; }
         public int AuthenticatorDeadlineDays { get; set; }
+        // Session lengths (null = keep the default)
+        public int? ClientSessionMinutes { get; set; }
+        public int? ClientKeepSignedInDays { get; set; }
+        public int? StaffSessionMinutes { get; set; }
     }
 
     [HttpPut("settings")]
@@ -78,6 +83,9 @@ public class SecurityCenterController : ControllerBase
           : d.ReadsPerMinuteThreshold < 60 ? "Reads per minute must be at least 60."
           : d.AccountStrikesBeforeDeactivate is < 1 or > 5 ? "Breaches before deactivation must be 1 to 5."
           : d.AuthenticatorDeadlineDays is < 0 or > 90 ? "Days to set up the authenticator must be 0 (no deadline) to 90."
+          : d.ClientSessionMinutes is < 5 or > 1440 ? "Client sign-in without \"Keep me signed in\" must be 5 to 1440 minutes."
+          : d.ClientKeepSignedInDays is < 1 or > 90 ? "Client sign-in with \"Keep me signed in\" must be 1 to 90 days."
+          : d.StaffSessionMinutes is < 5 or > 1440 ? "Staff sign-in must be 5 to 1440 minutes."
           : null;
         if (bad != null) return BadRequest(new { success = false, message = bad });
 
@@ -93,6 +101,8 @@ public class SecurityCenterController : ControllerBase
         s.DistinctIpsWindowMinutes = d.DistinctIpsWindowMinutes; s.ForbiddenThreshold = d.ForbiddenThreshold;
         s.ForbiddenWindowMinutes = d.ForbiddenWindowMinutes; s.ReadsPerMinuteThreshold = d.ReadsPerMinuteThreshold;
         s.AccountStrikesBeforeDeactivate = d.AccountStrikesBeforeDeactivate; s.AutoDeactivateEnabled = d.AutoDeactivateEnabled; s.AuthenticatorDeadlineDays = d.AuthenticatorDeadlineDays;
+        // New lengths apply to the next sign-in; sessions already open keep the end time they were given.
+        s.ClientSessionMinutes = d.ClientSessionMinutes; s.ClientKeepSignedInDays = d.ClientKeepSignedInDays; s.StaffSessionMinutes = d.StaffSessionMinutes;
         s.UpdatedAt = DateTime.UtcNow; s.UpdatedBy = Me;
         await _db.SaveChangesAsync();
         _guard.InvalidateSettings();
@@ -260,7 +270,9 @@ public class SecurityCenterController : ControllerBase
             return StatusCode(403, new { success = false, message = "Only a SuperAdmin can reset a SuperAdmin or an Admin." });
 
         target.TotpSecretEnc = null; target.TotpEnabledAt = null; target.TotpLastStep = 0; target.AuthenticatorGraceFrom = DateTime.UtcNow;
-        target.RefreshToken = null; target.RefreshTokenExpiryTime = null; target.RecoveryRequestedAt = null;
+        target.RecoveryRequestedAt = null;
+        // Signed out on every device: whoever holds the lost phone must not stay in.
+        await _sessions.EndAllAsync(target.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Admin, ShmsBackend.Api.Services.Auth.SessionEndReasons.AuthenticatorReset);
         _db.AdminRecoveryCodes.RemoveRange(_db.AdminRecoveryCodes.Where(r => r.AdminId == id));
         foreach (var c in _db.LoginChallenges.Where(c => c.AdminId == id && c.UsedAt == null && !c.Burned)) c.Burned = true;
         await _db.SaveChangesAsync();

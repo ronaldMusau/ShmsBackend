@@ -15,4 +15,7 @@ public class PortalLoginDto
 
     [Required]
     public PortalUserType PortalUserType { get; set; }
+
+    /// <summary>"Keep me signed in on this device": ticked = long session (30 days by default), not ticked = short (2 hours by default).</summary>
+    public bool KeepSignedIn { get; set; }
 }

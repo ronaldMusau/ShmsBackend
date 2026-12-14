@@ -305,7 +305,10 @@ public class AuthController : ControllerBase
     public async Task<IActionResult> Logout()
     {
         var token = HttpContext.Request.Headers["Authorization"].ToString().Replace("Bearer ", "");
-        var result = await _authService.LogoutAsync(token);
+
+        Guid? userId = Guid.TryParse(User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : null;
+        Guid? sessionId = Guid.TryParse(User.FindFirst(ShmsBackend.Api.Services.Auth.TokenService.SessionClaim)?.Value, out var sid) ? sid : null;
+        var result = await _authService.LogoutAsync(token, userId, sessionId);
         if (!result.Success)
         {
             return BadRequest(result);

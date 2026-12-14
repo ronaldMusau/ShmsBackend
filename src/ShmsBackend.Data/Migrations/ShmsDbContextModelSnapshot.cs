@@ -3492,6 +3492,12 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<bool>("BlockPrivateIps")
                         .HasColumnType("bit");
 
+                    b.Property<int?>("ClientKeepSignedInDays")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ClientSessionMinutes")
+                        .HasColumnType("int");
+
                     b.Property<int>("DistinctIpsThreshold")
                         .HasColumnType("int");
 
@@ -3556,6 +3562,9 @@ namespace ShmsBackend.Data.Migrations
                         .HasColumnType("int");
 
                     b.Property<int>("SprayDistinctAccounts")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("StaffSessionMinutes")
                         .HasColumnType("int");
 
                     b.Property<int>("SuperAdminFailThreshold")
@@ -3770,6 +3779,75 @@ namespace ShmsBackend.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("UserIdDocuments", (string)null);
+                });
+
+            modelBuilder.Entity("ShmsBackend.Data.Models.Entities.UserSession", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("DeviceId")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("DeviceName")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<DateTime>("ExpiresAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("IpAddress")
+                        .HasMaxLength(45)
+                        .HasColumnType("nvarchar(45)");
+
+                    b.Property<bool>("KeepSignedIn")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("LastUsedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("PreviousTokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("RevokedReason")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime?>("RotatedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("UserKind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("nvarchar(10)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PreviousTokenHash");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("UserId", "UserKind", "RevokedAt");
+
+                    b.ToTable("UserSessions");
                 });
 
             modelBuilder.Entity("ShmsBackend.Data.Models.Entities.WeeklyClientPassword", b =>

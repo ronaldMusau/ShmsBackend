@@ -18,16 +18,16 @@ namespace ShmsBackend.Api.Controllers;
 public class ExplorerController : ControllerBase
 {
     private readonly ShmsDbContext _context;
-    private readonly ITokenBlacklistService _tokenBlacklistService;
     private readonly IEmailService _emailService;
+    private readonly ShmsBackend.Api.Services.Auth.ISessionStore _sessions;
 
     public ExplorerController(
         ShmsDbContext context,
-        ITokenBlacklistService tokenBlacklistService,
-        IEmailService emailService)
+        IEmailService emailService,
+        ShmsBackend.Api.Services.Auth.ISessionStore sessions)
     {
+        _sessions = sessions;
         _context = context;
-        _tokenBlacklistService = tokenBlacklistService;
         _emailService = emailService;
     }
 
@@ -170,6 +170,7 @@ public class ExplorerController : ControllerBase
         explorer.IsDeleted = true;
         explorer.DeletedAt = DateTime.UtcNow;
         explorer.IsActive = false;
+        await _sessions.EndAllAsync(explorer.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deleted);
         await _context.SaveChangesAsync();
         return Ok(new { success = true, message = "Explorer deleted." });
     }
@@ -187,8 +188,8 @@ public class ExplorerController : ControllerBase
 
         if (!explorer.IsActive)
         {
-            if (!string.IsNullOrEmpty(explorer.RefreshToken))
-                await _tokenBlacklistService.BlacklistTokenAsync(explorer.RefreshToken, TimeSpan.FromDays(30));
+            // Signed out on every device. Re-activating later does not bring an old session back.
+            await _sessions.EndAllAsync(explorer.Id, ShmsBackend.Api.Services.Auth.SessionKinds.Portal, ShmsBackend.Api.Services.Auth.SessionEndReasons.Deactivated);
 
             try { await _emailService.SendAccountDeactivatedEmailAsync(explorer.Email, explorer.FirstName, explorer.Id.ToString(), true); }
             catch { /* log but don't fail */ }

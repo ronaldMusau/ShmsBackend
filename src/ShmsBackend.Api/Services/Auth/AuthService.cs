@@ -28,6 +28,7 @@ public class AuthService : IAuthService
     private readonly JwtOptions _jwtOptions;
     private readonly ShmsBackend.Api.Services.Security.ISecurityEventService _events;
     private readonly ShmsBackend.Api.Services.Security.ILoginOtpService _otp;
+    private readonly ISessionStore _sessions;
 
     public AuthService(
         IUnitOfWork unitOfWork,
@@ -39,8 +40,10 @@ public class AuthService : IAuthService
         IWeeklyPasswordService weeklyPasswordService,
         IOptions<JwtOptions> jwtOptions,
         ShmsBackend.Api.Services.Security.ISecurityEventService events,
-        ShmsBackend.Api.Services.Security.ILoginOtpService otp)
+        ShmsBackend.Api.Services.Security.ILoginOtpService otp,
+        ISessionStore sessions)
     {
+        _sessions = sessions;
         _events = events;
         _otp = otp;
         _unitOfWork = unitOfWork;
@@ -171,11 +174,12 @@ public class AuthService : IAuthService
     {
         try
         {
-            var accessToken = _tokenService.GenerateAccessToken(admin.Id, admin.Email, admin.UserType);
-            var refreshToken = _tokenService.GenerateRefreshToken();
+            // One session per device: signing in here never ends the person's session on another device.
+            // Staff always get the fixed staff length (Security Thresholds), no "keep me signed in".
+            var session = await _sessions.CreateAsync(admin.Id, SessionKinds.Admin, keepSignedIn: false);
+            var accessToken = _tokenService.GenerateAccessToken(admin.Id, admin.Email, admin.UserType, session.SessionId);
+            var refreshToken = session.RawToken;
 
-            admin.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(refreshToken);
-            admin.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
             admin.RecoveryRequestedAt = null;   // they got in, so an open recovery request is settled
             await _unitOfWork.Admins.UpdateAsync(admin);
             await _unitOfWork.SaveChangesAsync();
@@ -284,34 +288,33 @@ public class AuthService : IAuthService
         try
         {
             // only the hash of a refresh token is stored, so a copy of the database cannot be used to keep a session alive
-            var presentedHash = ShmsBackend.Api.Common.RefreshTokenHash.Of(refreshTokenDto.RefreshToken);
-            var admin = await _unitOfWork.Admins
-                .GetFirstOrDefaultAsync(a => a.RefreshToken == presentedHash);
-
-            if (admin == null)
+            var found = await _sessions.FindForRenewalAsync(refreshTokenDto.RefreshToken, SessionKinds.Admin);
+            switch (found.Status)
             {
-                _logger.LogWarning("Invalid refresh token provided");
-                return ApiResponse<AuthResponse>.FailureResponse("Invalid refresh token");
+                case SessionLookupStatus.Ok:
+                    break;
+                case SessionLookupStatus.JustRotated:
+                    return ApiResponse<AuthResponse>.FailureResponse("Session renewed in another tab.");
+                case SessionLookupStatus.Expired:
+                    _logger.LogInformation("Staff session ended (time up)");
+                    return ApiResponse<AuthResponse>.FailureResponse("Your session ended. Please sign in again.");
+                default:
+                    _logger.LogWarning("Staff refresh refused: {Status}", found.Status);
+                    return ApiResponse<AuthResponse>.FailureResponse("Your session ended. Please sign in again.");
             }
 
-            if (!admin.IsActive || admin.IsDeleted || admin.IsLockedOut)
+            var session = found.Session!;
+            var admin = await _unitOfWork.Admins.GetFirstOrDefaultAsync(a => a.Id == session.UserId);
+            if (admin == null || !admin.IsActive || admin.IsDeleted || admin.IsLockedOut)
             {
-                _logger.LogWarning("Refresh token used for inactive/locked/deleted account: {Email}", ShmsBackend.Api.Common.LogMask.Email(admin.Email));
+                _logger.LogWarning("Staff refresh for an account that is no longer active: {UserId}", session.UserId);
+                _sessions.End(session, SessionEndReasons.AccountInactive);
+                await _unitOfWork.SaveChangesAsync();
                 return ApiResponse<AuthResponse>.FailureResponse("Account is no longer active.");
             }
 
-            if (admin.RefreshTokenExpiryTime < DateTime.UtcNow)
-            {
-                _logger.LogWarning("Expired refresh token for user: {Email}", ShmsBackend.Api.Common.LogMask.Email(admin.Email));
-                return ApiResponse<AuthResponse>.FailureResponse("Refresh token expired");
-            }
-
-            var accessToken = _tokenService.GenerateAccessToken(admin.Id, admin.Email, admin.UserType);
-            var newRefreshToken = _tokenService.GenerateRefreshToken();
-
-            admin.RefreshToken = ShmsBackend.Api.Common.RefreshTokenHash.Of(newRefreshToken);
-            admin.RefreshTokenExpiryTime = DateTime.UtcNow.AddDays(_jwtOptions.RefreshTokenExpirationDays);
-            await _unitOfWork.Admins.UpdateAsync(admin);
+            var accessToken = _tokenService.GenerateAccessToken(admin.Id, admin.Email, admin.UserType, session.Id);
+            var newRefreshToken = _sessions.Renew(session);   // the end time of the session never moves
             await _unitOfWork.SaveChangesAsync();
 
             var authResponse = new AuthResponse
@@ -339,11 +342,14 @@ public class AuthService : IAuthService
         }
     }
 
-    public async Task<ApiResponse<string>> LogoutAsync(string token)
+    public async Task<ApiResponse<string>> LogoutAsync(string token, Guid? userId = null, Guid? sessionId = null)
     {
         try
         {
             await _tokenBlacklistService.BlacklistTokenAsync(token, TimeSpan.FromHours(24));
+            // End this device's session only; the person's other devices stay signed in.
+            if (userId.HasValue && sessionId.HasValue)
+                await _sessions.EndAsync(sessionId.Value, userId.Value, SessionEndReasons.Logout);
             _logger.LogInformation("User logged out successfully");
             return ApiResponse<string>.SuccessResponse("Logged out successfully", "Logout successful");
         }
@@ -431,6 +437,8 @@ public class AuthService : IAuthService
             admin.FailedLoginAttempts = 0;
             admin.IsLockedOut = false;
             admin.UpdatedAt = DateTime.UtcNow;
+            // A reset is often done because someone else got in: sign the account out on every device.
+            await _sessions.EndAllAsync(admin.Id, SessionKinds.Admin, SessionEndReasons.PasswordReset);
 
             await _unitOfWork.Admins.UpdateAsync(admin);
             await _unitOfWork.SaveChangesAsync();
