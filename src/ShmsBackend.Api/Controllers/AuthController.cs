@@ -300,6 +300,58 @@ public class AuthController : ControllerBase
         return Ok(result);
     }
 
+    // ── My Devices: every device signed in to this account (Settings > My Devices) ──
+
+    [HttpGet("devices")]
+    [Authorize]
+    public async Task<IActionResult> MyDevices([FromServices] ShmsBackend.Api.Services.Auth.ISessionStore sessions)
+    {
+        var userId = ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentUserId(User);
+        if (userId == null) return Unauthorized();
+        var current = ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentSessionId(User);
+        var list = await sessions.ListOpenAsync(userId.Value, ShmsBackend.Api.Services.Auth.SessionKinds.Admin);
+        return Ok(new { success = true, data = list.Select(s => ShmsBackend.Api.Services.Auth.MyDevicesView.Map(s, current)) });
+    }
+
+    /// <summary>Signs out one device. Signing out the device you are using works too (the app then goes to sign-in).</summary>
+    [HttpPost("devices/{id:guid}/sign-out")]
+    [Authorize]
+    public async Task<IActionResult> SignOutDevice(Guid id, [FromServices] ShmsBackend.Api.Services.Auth.ISessionStore sessions)
+    {
+        var userId = ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentUserId(User);
+        if (userId == null) return Unauthorized();
+        var ended = await sessions.EndAsync(id, userId.Value, ShmsBackend.Api.Services.Auth.SessionEndReasons.SignedOutFromMyDevices);
+        return ended
+            ? Ok(new { success = true, message = "That device has been signed out." })
+            : NotFound(new { success = false, message = "That device is already signed out." });
+    }
+
+    /// <summary>Signs out every device except the one making this request.</summary>
+    [HttpPost("devices/sign-out-others")]
+    [Authorize]
+    public async Task<IActionResult> SignOutOtherDevices([FromServices] ShmsBackend.Api.Services.Auth.ISessionStore sessions)
+    {
+        var userId = ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentUserId(User);
+        var current = ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentSessionId(User);
+        if (userId == null || current == null) return Unauthorized();
+        var count = await sessions.EndOthersAsync(userId.Value, ShmsBackend.Api.Services.Auth.SessionKinds.Admin, current.Value,
+            ShmsBackend.Api.Services.Auth.SessionEndReasons.SignedOutFromMyDevices);
+        return Ok(new { success = true, count, message = count == 1 ? "1 other device signed out." : $"{count} other devices signed out." });
+    }
+
+    /// <summary>Signs out every device, this one included.</summary>
+    [HttpPost("devices/sign-out-all")]
+    [Authorize]
+    public async Task<IActionResult> SignOutAllDevices([FromServices] ShmsBackend.Api.Services.Auth.ISessionStore sessions)
+    {
+        var userId = ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentUserId(User);
+        if (userId == null) return Unauthorized();
+        var count = await sessions.EndAllAsync(userId.Value, ShmsBackend.Api.Services.Auth.SessionKinds.Admin,
+            ShmsBackend.Api.Services.Auth.SessionEndReasons.SignedOutFromMyDevices);
+        await _context.SaveChangesAsync();
+        return Ok(new { success = true, count, message = "Signed out on every device." });
+    }
+
     [HttpPost("logout")]
     [Authorize]
     public async Task<IActionResult> Logout()

@@ -46,12 +46,12 @@ public class RefreshTokenHashingTests
     private static AuthService NewAuthService(ShmsDbContext db, Mock<ITokenService> tokens, Mock<ILoginOtpService>? otp = null, ITokenBlacklistService? blacklist = null)
         => new(new UnitOfWork(db), tokens.Object, Mock.Of<IEmailService>(), blacklist ?? Mock.Of<ITokenBlacklistService>(),
             NullLogger<AuthService>.Instance, Mock.Of<FrontendUrls>(), Mock.Of<IWeeklyPasswordService>(), Jwt(),
-            Mock.Of<ISecurityEventService>(), (otp ?? new Mock<ILoginOtpService>()).Object, Sessions(db));
+            Mock.Of<ISecurityEventService>(), (otp ?? new Mock<ILoginOtpService>()).Object, Sessions(db), Mock.Of<INewDeviceAlert>());
 
     private static PortalAuthService NewPortalService(ShmsDbContext db, Mock<ITokenService> tokens)
         => new(new UnitOfWork(db), tokens.Object, Mock.Of<IEmailService>(), Mock.Of<INotificationService>(), Mock.Of<ITokenBlacklistService>(),
             Mock.Of<FrontendUrls>(), Mock.Of<IWeeklyClientPasswordService>(), Mock.Of<IAgreementService>(),
-            NullLogger<PortalAuthService>.Instance, Jwt(), db, Sessions(db));
+            NullLogger<PortalAuthService>.Instance, Jwt(), db, Sessions(db), Mock.Of<INewDeviceAlert>());
 
     private static SessionStore Sessions(ShmsDbContext db)
         => new(db, new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()), Mock.Of<ISecurityEventService>());

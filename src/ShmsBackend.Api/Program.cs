@@ -84,6 +84,7 @@ builder.Services.AddScoped<IPortalAuthService, PortalAuthService>();
 // One row per signed-in device (UserSessions). Every sign-in, renewal and sign-out goes through this.
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ISessionStore, SessionStore>();
+builder.Services.AddScoped<INewDeviceAlert, NewDeviceAlert>();   // new-device email + bell notification
 
 // Weekly shared password — singleton in-memory plaintext cache + scoped service + hourly rotation scheduler
 builder.Services.AddSingleton<IWeeklyPasswordPlaintextCache, WeeklyPasswordPlaintextCache>();
@@ -198,6 +199,7 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<SessionSchedulerSe
 builder.Services.AddHostedService<WeeklyPasswordSchedulerService>();
 builder.Services.AddHostedService<WeeklyClientPasswordSchedulerService>();
 builder.Services.AddHostedService<PreRegistrationExpirySchedulerService>();
+builder.Services.AddHostedService<SessionCleanupSchedulerService>();   // deletes session rows ended over 90 days ago
 builder.Services.AddHostedService<ShmsBackend.Api.Services.Security.AuthenticatorDeadlineSchedulerService>();
 
 // Add JWT Authentication

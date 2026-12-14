@@ -29,6 +29,7 @@ public class AuthService : IAuthService
     private readonly ShmsBackend.Api.Services.Security.ISecurityEventService _events;
     private readonly ShmsBackend.Api.Services.Security.ILoginOtpService _otp;
     private readonly ISessionStore _sessions;
+    private readonly INewDeviceAlert _newDevice;
 
     public AuthService(
         IUnitOfWork unitOfWork,
@@ -41,9 +42,11 @@ public class AuthService : IAuthService
         IOptions<JwtOptions> jwtOptions,
         ShmsBackend.Api.Services.Security.ISecurityEventService events,
         ShmsBackend.Api.Services.Security.ILoginOtpService otp,
-        ISessionStore sessions)
+        ISessionStore sessions,
+        INewDeviceAlert newDevice)
     {
         _sessions = sessions;
+        _newDevice = newDevice;
         _events = events;
         _otp = otp;
         _unitOfWork = unitOfWork;
@@ -183,6 +186,9 @@ public class AuthService : IAuthService
             admin.RecoveryRequestedAt = null;   // they got in, so an open recovery request is settled
             await _unitOfWork.Admins.UpdateAsync(admin);
             await _unitOfWork.SaveChangesAsync();
+
+            // First sign-in on a device this account has never used: email + bell notification (never blocks the sign-in).
+            await _newDevice.SendAsync(admin.Id, admin.Email, admin.FirstName, isPortalUser: false, session);
 
             var authResponse = new AuthResponse
             {

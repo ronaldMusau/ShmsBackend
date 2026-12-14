@@ -31,11 +31,14 @@ public static class SessionEndReasons
     public const string AuthenticatorReset = "AuthenticatorReset";
     public const string PasswordReset = "PasswordReset";
     public const string AccountInactive = "AccountInactive";
+    public const string SignedOutFromMyDevices = "MyDevices";
+    public const string SignedInAgain = "SignedInAgain";
 }
 
 public enum SessionLookupStatus { Ok, NotFound, Expired, Revoked, Reused, JustRotated }
 
-public sealed record NewSession(Guid SessionId, string RawToken, DateTime ExpiresAt);
+/// <summary>IsNewDevice: this account has signed in before, but never on this device id (new-device email and notification).</summary>
+public sealed record NewSession(Guid SessionId, string RawToken, DateTime ExpiresAt, bool IsNewDevice = false, string? DeviceName = null, string? IpAddress = null);
 
 public sealed record SessionLookup(SessionLookupStatus Status, UserSession? Session);
 
@@ -74,6 +77,15 @@ public interface ISessionStore
 
     /// <summary>Session lengths now in force (from Security Thresholds, defaults when not set).</summary>
     Task<SessionLengths> GetLengthsAsync();
+
+    /// <summary>My Devices: the person's open sessions, most recently used first.</summary>
+    Task<List<UserSession>> ListOpenAsync(Guid userId, string kind);
+
+    /// <summary>My Devices "Sign out all other devices": ends every open session except <paramref name="keepSessionId"/>. Saves.</summary>
+    Task<int> EndOthersAsync(Guid userId, string kind, Guid keepSessionId, string reason);
+
+    /// <summary>Deletes session rows that ended (signed out or timed out) before <paramref name="cutoffUtc"/>. Saves.</summary>
+    Task<int> PruneEndedBeforeAsync(DateTime cutoffUtc);
 }
 
 public sealed record SessionLengths(int ClientMinutes, int ClientKeepDays, int StaffMinutes)
@@ -122,13 +134,20 @@ public class SessionStore : ISessionStore
 
         var raw = NewRawToken();
         var ctx = _http?.HttpContext;
+        var deviceId = CleanDeviceId(ctx?.Request.Headers["X-Device-Id"].ToString());
+        var sessionKind = staff ? SessionKinds.Admin : SessionKinds.Portal;
+        // New device = the account has signed in before, but never with this device id. No device id (an older app) never
+        // counts as new, and neither does an account's very first sign-in.
+        var isNewDevice = deviceId != null
+            && await _db.UserSessions.AnyAsync(s => s.UserId == userId && s.UserKind == sessionKind)
+            && !await _db.UserSessions.AnyAsync(s => s.UserId == userId && s.UserKind == sessionKind && s.DeviceId == deviceId);
         var session = new UserSession
         {
             Id = Guid.NewGuid(),
             UserId = userId,
-            UserKind = staff ? SessionKinds.Admin : SessionKinds.Portal,
+            UserKind = sessionKind,
             TokenHash = RefreshTokenHash.Of(raw),
-            DeviceId = CleanDeviceId(ctx?.Request.Headers["X-Device-Id"].ToString()),
+            DeviceId = deviceId,
             DeviceName = DeviceLabel.From(ctx?.Request.Headers.UserAgent.ToString()),
             IpAddress = Trim(ctx?.Connection.RemoteIpAddress?.ToString(), 45),
             CreatedAt = now,
@@ -136,8 +155,17 @@ public class SessionStore : ISessionStore
             ExpiresAt = expires,
             KeepSignedIn = keep
         };
+        // Signing in again on the same device: the browser has already dropped the old token, so its session would only sit
+        // in My Devices until it timed out. End it now.
+        if (deviceId != null)
+        {
+            var earlier = await _db.UserSessions
+                .Where(s => s.UserId == userId && s.UserKind == sessionKind && s.DeviceId == deviceId && s.RevokedAt == null)
+                .ToListAsync();
+            foreach (var s in earlier) End(s, SessionEndReasons.SignedInAgain);
+        }
         _db.UserSessions.Add(session);
-        return new NewSession(session.Id, raw, expires);
+        return new NewSession(session.Id, raw, expires, isNewDevice, session.DeviceName, session.IpAddress);
     }
 
     public async Task<SessionLookup> FindForRenewalAsync(string rawToken, string kind)
@@ -223,6 +251,36 @@ public class SessionStore : ISessionStore
             .AnyAsync(s => s.Id == sessionId && s.RevokedAt == null && s.ExpiresAt > now);
     }
 
+    public async Task<List<UserSession>> ListOpenAsync(Guid userId, string kind)
+    {
+        var now = _now();
+        return await _db.UserSessions.AsNoTracking()
+            .Where(s => s.UserId == userId && s.UserKind == kind && s.RevokedAt == null && s.ExpiresAt > now)
+            .OrderByDescending(s => s.LastUsedAt)
+            .ToListAsync();
+    }
+
+    public async Task<int> EndOthersAsync(Guid userId, string kind, Guid keepSessionId, string reason)
+    {
+        var others = await _db.UserSessions
+            .Where(s => s.UserId == userId && s.UserKind == kind && s.RevokedAt == null && s.Id != keepSessionId)
+            .ToListAsync();
+        foreach (var s in others) End(s, reason);
+        if (others.Count > 0) await _db.SaveChangesAsync();
+        return others.Count;
+    }
+
+    public async Task<int> PruneEndedBeforeAsync(DateTime cutoffUtc)
+    {
+        var old = await _db.UserSessions
+            .Where(s => (s.RevokedAt != null && s.RevokedAt < cutoffUtc) || s.ExpiresAt < cutoffUtc)
+            .ToListAsync();
+        if (old.Count == 0) return 0;
+        _db.UserSessions.RemoveRange(old);
+        await _db.SaveChangesAsync();
+        return old.Count;
+    }
+
     private static string NewRawToken()
     {
         var bytes = new byte[32];
@@ -238,6 +296,28 @@ public class SessionStore : ISessionStore
     }
 
     private static string? Trim(string? v, int max) => string.IsNullOrEmpty(v) ? null : (v.Length <= max ? v : v[..max]);
+}
+
+/// <summary>What My Devices shows for one signed-in device. Token hashes and device ids never leave the server.</summary>
+public static class MyDevicesView
+{
+    public static object Map(UserSession s, Guid? currentSessionId) => new
+    {
+        s.Id,
+        DeviceName = string.IsNullOrWhiteSpace(s.DeviceName) ? "Unknown device" : s.DeviceName,
+        s.IpAddress,
+        SignedInAt = s.CreatedAt,
+        LastActiveAt = s.LastUsedAt,
+        EndsAt = s.ExpiresAt,
+        s.KeepSignedIn,
+        IsThisDevice = currentSessionId.HasValue && s.Id == currentSessionId.Value
+    };
+
+    public static Guid? CurrentSessionId(System.Security.Claims.ClaimsPrincipal user)
+        => Guid.TryParse(user.FindFirst(TokenService.SessionClaim)?.Value, out var sid) ? sid : null;
+
+    public static Guid? CurrentUserId(System.Security.Claims.ClaimsPrincipal user)
+        => Guid.TryParse(user.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value, out var uid) ? uid : null;
 }
 
 /// <summary>A short, readable device label from the User-Agent, for the future My Devices page ("Chrome on Windows").</summary>

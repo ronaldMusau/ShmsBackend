@@ -268,7 +268,7 @@ public class SessionPerDeviceTests
         var store = new SessionStore(db, new MemoryCache(new MemoryCacheOptions()), Mock.Of<ISecurityEventService>());
         var svc = new PortalAuthService(new UnitOfWork(db), tokens.Object, Mock.Of<IEmailService>(), Mock.Of<INotificationService>(),
             Mock.Of<ITokenBlacklistService>(), Mock.Of<FrontendUrls>(), Mock.Of<IWeeklyClientPasswordService>(), Mock.Of<IAgreementService>(),
-            NullLogger<PortalAuthService>.Instance, Options.Create(new JwtOptions()), db, store);
+            NullLogger<PortalAuthService>.Instance, Options.Create(new JwtOptions()), db, store, Mock.Of<INewDeviceAlert>());
 
         var result = await svc.LoginAsync(new PortalLoginDto
         {

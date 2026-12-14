@@ -36,6 +36,7 @@ public class PortalAuthService : IPortalAuthService
     private readonly JwtOptions _jwtOptions;
     private readonly ShmsDbContext _context;
     private readonly ISessionStore _sessions;
+    private readonly INewDeviceAlert _newDevice;
 
     public PortalAuthService(
         IUnitOfWork unitOfWork,
@@ -49,9 +50,11 @@ public class PortalAuthService : IPortalAuthService
         ILogger<PortalAuthService> logger,
         IOptions<JwtOptions> jwtOptions,
         ShmsDbContext context,
-        ISessionStore sessions)
+        ISessionStore sessions,
+        INewDeviceAlert newDevice)
     {
         _sessions = sessions;
+        _newDevice = newDevice;
         _unitOfWork = unitOfWork;
         _tokenService = tokenService;
         _emailService = emailService;
@@ -177,6 +180,9 @@ public class PortalAuthService : IPortalAuthService
 
             await _unitOfWork.PortalUsers.UpdateAsync(user);
             await _unitOfWork.SaveChangesAsync();
+
+            // First sign-in on a device this account has never used: email + bell notification (never blocks the sign-in).
+            await _newDevice.SendAsync(user.Id, user.Email, user.FirstName, isPortalUser: true, session);
 
             _logger.LogInformation("Portal login successful: {Email} as {Type}", ShmsBackend.Api.Common.LogMask.Email(user.Email), user.PortalUserType);
 

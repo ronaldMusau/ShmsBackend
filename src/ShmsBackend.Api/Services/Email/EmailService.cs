@@ -1327,6 +1327,41 @@ public class EmailService : IEmailService
 
     // ── Account Locked Template ────────────────────────────────────────────
 
+    public async Task<bool> SendNewDeviceSignInEmailAsync(string toEmail, string firstName, NewDeviceSignInEmail details, string? userId, bool isPortalUser)
+    {
+        var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
+        SetPalette(palette);
+        SetCompanyContext(await GetOrCreateCompanySettingsAsync());
+        _logger.LogInformation("Sending new-device sign-in email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
+        return await SendEmail(
+            toEmail,
+            "New sign-in to your Romah Estates account",
+            GetNewDeviceSignInTemplate(firstName, details));
+    }
+
+    private string GetNewDeviceSignInTemplate(string firstName, NewDeviceSignInEmail d)
+    {
+        string Row(string label, string value) =>
+            $"<tr><td style='color:{ColourTextMuted};font-size:13px;padding:4px 0;'>{label}</td><td style='color:{ColourTextSec};font-size:13px;text-align:right;'>{System.Net.WebUtility.HtmlEncode(value)}</td></tr>";
+        var inner = $@"
+{H2("New sign-in to your account")}
+{Para($"Hello {System.Net.WebUtility.HtmlEncode(firstName)}, your <strong style='color:{ColourGold};'>Romah Estates</strong> account was just signed in on a device it has not used before.")}
+{GoldBox($@"
+  <table style='width:100%;border-collapse:collapse;'>
+    {Row("Device", d.DeviceName)}
+    {Row("When", $"{Eat.From(d.WhenUtc):MMMM dd, yyyy HH:mm} (EAT)")}
+    {Row("Network address", string.IsNullOrWhiteSpace(d.Ip) ? "not recorded" : d.Ip!)}
+  </table>
+")}
+{Para("If this was you, there is nothing to do.")}
+{Para("<strong>If this was not you</strong>, change your password now. Changing it signs your account out on every device.")}
+{GoldButton(d.ChangePasswordUrl, "Change my password")}
+{Divider()}
+{SmallNote("You can see every device signed in to your account, and sign any of them out, in Settings > My Devices.")}";
+
+        return WrapInLayout("New sign-in to your account", inner);
+    }
+
     private string GetAccountLockedTemplate(string firstName)
     {
         var inner = $@"
