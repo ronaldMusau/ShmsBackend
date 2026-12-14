@@ -440,9 +440,12 @@ if (knownProxies.Length > 0)
 // localhost and dev-tunnel origins are always added so the portals keep working through the tunnel.
 var devOrigins = new[]
 {
-    "http://localhost:4200", "http://localhost:4201",
-    "https://n6lscp1j-4200.eun1.devtunnels.ms", "https://n6lscp1j-4201.eun1.devtunnels.ms"
+    "http://localhost:4200", "http://localhost:4201", "http://localhost:4202",
+    "https://n6lscp1j-4200.eun1.devtunnels.ms", "https://n6lscp1j-4201.eun1.devtunnels.ms", "https://n6lscp1j-4202.eun1.devtunnels.ms"
 };
+// The installed Romah phone app (Capacitor) always calls from these fixed addresses: https://localhost on Android,
+// capacitor://localhost on iPhone. They are added in every environment; no other localhost address is.
+var phoneAppOrigins = new[] { "https://localhost", "capacitor://localhost" };
 static bool IsLocalOrigin(string o) =>
     Uri.TryCreate(o, UriKind.Absolute, out var u) && (u.IsLoopback || u.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) || u.Host.EndsWith(".devtunnels.ms", StringComparison.OrdinalIgnoreCase));
 var isDev = builder.Environment.IsDevelopment();
@@ -459,6 +462,8 @@ if (corsOrigins.Length == 0)
     if (!isDev) throw new InvalidOperationException("Cors:AllowedOrigins must list the management and client portal addresses (https only) in this environment.");
     corsOrigins = devOrigins;
 }
+// After the check above, so the phone app's addresses never count as "the portal addresses are set".
+corsOrigins = corsOrigins.Concat(phoneAppOrigins).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 builder.Services.AddSingleton<ShmsBackend.Api.Services.Security.PayloadEncryptionService>();
 builder.Services.AddCors(options =>
 {
