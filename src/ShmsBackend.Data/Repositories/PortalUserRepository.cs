@@ -37,6 +37,14 @@ public class PortalUserRepository : Repository<PortalUser>, IPortalUserRepositor
             .ToListAsync();
     }
 
+    public async Task<List<PortalUser>> GetAllByEmailAsync(string email)
+    {
+        return await _dbSet
+            .Where(u => u.Email.ToLower() == email.ToLower())
+            .OrderBy(u => u.PortalUserType)
+            .ToListAsync();
+    }
+
     public async Task<T?> GetSpecificPortalUserAsync<T>(Guid id) where T : PortalUser
     {
         return await _context.Set<T>().FindAsync(id);

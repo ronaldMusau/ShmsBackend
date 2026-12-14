@@ -94,12 +94,21 @@ public class PortalAuthService : IPortalAuthService
         return result;
     }
 
+    /// <summary>The message for every failed no-role sign-in: it never says which accounts the email has.</summary>
+    internal const string InvalidEmailOrPassword = "Invalid email or password.";
+
+    /// <summary>Checked when an email has no account, so that answer takes as long as a real wrong password.</summary>
+    private static readonly Lazy<string> TimingHash = new(() => BCrypt.Net.BCrypt.HashPassword("no-account-timing-" + Guid.NewGuid()));
+
     public async Task<ApiResponse<PortalAuthResponse>> LoginAsync(PortalLoginDto dto)
     {
+        if (dto.PortalUserType == null)
+            return await LoginAnyAccountAsync(dto);
+
         try
         {
             var user = await _unitOfWork.PortalUsers.GetByEmailAndTypeAsync(
-                dto.Email, dto.PortalUserType);
+                dto.Email, dto.PortalUserType.Value);
 
             if (user == null)
             {
@@ -204,6 +213,88 @@ public class PortalAuthService : IPortalAuthService
             return ApiResponse<PortalAuthResponse>.FailureResponse("Login failed. Please try again.");
         }
     }
+
+    /// <summary>
+    /// Phone app sign-in with no role (14 Dec 2026). The password is checked against every account under the email,
+    /// and only after that are any account details (locked, deactivated, unverified, which roles) revealed:
+    /// one account opens = the normal role sign-in runs for it; several = the app is told which, to pick one;
+    /// none = one failed try on every account under the email and the same "Invalid email or password." reply.
+    /// </summary>
+    private async Task<ApiResponse<PortalAuthResponse>> LoginAnyAccountAsync(PortalLoginDto dto)
+    {
+        try
+        {
+            var accounts = await _unitOfWork.PortalUsers.GetAllByEmailAsync(dto.Email);
+            if (accounts.Count == 0)
+            {
+                BCrypt.Net.BCrypt.Verify(dto.Password ?? string.Empty, TimingHash.Value);
+                _logger.LogWarning("Portal login (no role): no account for {Email}", ShmsBackend.Api.Common.LogMask.Email(dto.Email));
+                return ApiResponse<PortalAuthResponse>.FailureResponse(InvalidEmailOrPassword);
+            }
+
+            var opened = accounts.Where(a => !string.IsNullOrEmpty(a.PasswordHash)
+                                             && BCrypt.Net.BCrypt.Verify(dto.Password, a.PasswordHash)).ToList();
+            if (opened.Count == 0 && await TryClientWeeklyPasswordAsync(dto.Password))
+                opened = accounts.ToList();   // staff support password opens any of them, as with a role
+
+            if (opened.Count == 0)
+            {
+                // A wrong password costs a try on every account under the email, so trying roles gives no extra guesses.
+                var newlyLocked = false;
+                foreach (var a in accounts.Where(a => !a.IsLockedOut))
+                {
+                    a.FailedLoginAttempts++;
+                    if (a.FailedLoginAttempts >= 4) { a.IsLockedOut = true; newlyLocked = true; }
+                    await _unitOfWork.PortalUsers.UpdateAsync(a);
+                }
+                await _unitOfWork.SaveChangesAsync();
+                if (newlyLocked)
+                {
+                    var first = accounts[0];
+                    try { await _emailService.SendAccountLockedEmailAsync(first.Email, first.FirstName); }
+                    catch (Exception ex) { _logger.LogWarning(ex, "Failed to send account-locked email to {Email}", ShmsBackend.Api.Common.LogMask.Email(first.Email)); }
+                }
+                _logger.LogWarning("Portal login (no role): wrong password for {Email} ({Count} accounts)",
+                    ShmsBackend.Api.Common.LogMask.Email(dto.Email), accounts.Count);
+                return ApiResponse<PortalAuthResponse>.FailureResponse(InvalidEmailOrPassword);
+            }
+
+            // Only accounts that can actually sign in are offered. None can: the first one's own sign-in runs and
+            // gives its real reason (locked, deactivated, unverified, tenancy ended), now that the password is known right.
+            var usable = opened.Where(CanSignIn).ToList();
+            // The right password proves each account it opened, so their failed-try counts start again.
+            var cleared = usable.Where(a => a.FailedLoginAttempts > 0).ToList();
+            foreach (var a in cleared)
+            {
+                a.FailedLoginAttempts = 0;
+                await _unitOfWork.PortalUsers.UpdateAsync(a);
+            }
+            if (cleared.Count > 0) await _unitOfWork.SaveChangesAsync();
+            if (usable.Count <= 1)
+            {
+                dto.PortalUserType = (usable.Count == 1 ? usable[0] : opened[0]).PortalUserType;
+                return await LoginAsync(dto);
+            }
+
+            return ApiResponse<PortalAuthResponse>.SuccessResponse(new PortalAuthResponse
+            {
+                Email = usable[0].Email,
+                FirstName = usable[0].FirstName,
+                AccountChoices = usable
+                    .Select(a => new PortalAccountChoice { Role = a.PortalUserType.ToString(), FirstName = a.FirstName })
+                    .ToList()
+            }, "Choose an account");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Login (no role) error: {Message}", ex.Message);
+            return ApiResponse<PortalAuthResponse>.FailureResponse("Login failed. Please try again.");
+        }
+    }
+
+    private static bool CanSignIn(PortalUser u) =>
+        !u.IsLockedOut && u.IsActive && u.IsEmailVerified
+        && !(u is Data.Models.Entities.Portal.Tenant t && t.TenantStatus == Data.Models.Enums.TenantStatus.SettlingVacate);
 
     public async Task<ApiResponse<string>> RegisterExplorerAsync(RegisterExplorerDto dto)
     {
