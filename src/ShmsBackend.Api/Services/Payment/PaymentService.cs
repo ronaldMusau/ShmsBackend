@@ -913,7 +913,10 @@ public class PaymentService : IPaymentService
                 // An outgoing (SettlingVacate) tenant's late payment must not touch the released house.
                 if (!await _context.Tenants.AnyAsync(t => t.Id == payment.TenantId && t.TenantStatus == TenantStatus.SettlingVacate))
                 {
-                    house.PaymentStatus = PaymentStatus.Paid;
+                    // The deposit row moves the tenant in (Paid, Occupied) as before; a rent row sets the status from the
+                    // months due so far, and a month paid ahead leaves it alone.
+                    if (payment.IsInitialPayment) house.PaymentStatus = PaymentStatus.Paid;
+                    else if (await HouseStatusAfterAsync(payment) is { } s) house.PaymentStatus = s;
                     house.OccupancyStatus = OccupancyStatus.Occupied;
                     house.UpdatedAt = DateTime.UtcNow;
                 }
@@ -1039,7 +1042,8 @@ public class PaymentService : IPaymentService
                 var house = payment.House!;
                 if (!await _context.Tenants.AnyAsync(t => t.Id == payment.TenantId && t.TenantStatus == TenantStatus.SettlingVacate))
                 {
-                    house.PaymentStatus = PaymentStatus.PartiallyPaid;
+                    if (payment.IsInitialPayment) house.PaymentStatus = PaymentStatus.PartiallyPaid;
+                    else if (await HouseStatusAfterAsync(payment) is { } s) house.PaymentStatus = s;
                     house.UpdatedAt = DateTime.UtcNow;
                 }
             }
@@ -1199,6 +1203,23 @@ public class PaymentService : IPaymentService
         // Unconditional final save for this method — covers the OccupancyStatus=Occupied write above
         // regardless of which branch (initial payment / partial / cancelled / failed) actually ran.
         await _cacheHelper.InvalidatePublicListingsCacheAsync();
+    }
+
+    /// <summary>
+    /// The house status after a rent row changed (<see cref="HouseStatusPlan"/>): null when the row is a month paid ahead,
+    /// which leaves the status as it is. Uses this row's new figures and the tenant's other rent rows in the current tenancy.
+    /// </summary>
+    private async Task<PaymentStatus?> HouseStatusAfterAsync(PaymentRecord payment)
+    {
+        var now = DateTime.UtcNow;
+        if (HouseStatusPlan.IsAhead(payment.Year, payment.Month, now)) return null;
+        var others = await _context.Payments.AsNoTracking()
+            .Where(p => p.TenantId == payment.TenantId && p.HouseId == payment.HouseId && p.TenancyCycle == payment.TenancyCycle
+                        && p.Id != payment.Id && !p.IsInitialPayment && !p.IsDeleted)
+            .Select(p => new HouseStatusPlan.DueRow(p.Year, p.Month, p.AmountPaid, p.Balance, p.DueDate))
+            .ToListAsync();
+        others.Add(new HouseStatusPlan.DueRow(payment.Year, payment.Month, payment.AmountPaid, payment.Balance, payment.DueDate));
+        return HouseStatusPlan.For(others, now);
     }
 
     /// <summary>Tells the tenant (and the staff member who started it) how a complaint-charge or vacate prompt ended: in-app, push and email, ignoring preferences.</summary>
