@@ -373,7 +373,8 @@ public class MpesaService : IMpesaService
             if (finished != query) return null;
             var r = await query;
             if (r.ResultCode == "0") return true;
-            if (!string.IsNullOrEmpty(r.ResultCode)) return false;
+            // 4999 = M-Pesa is still processing it: no answer yet, never "not paid"
+            if (!string.IsNullOrEmpty(r.ResultCode) && r.ResultCode != "4999") return false;
         }
         catch (Exception ex)
         {

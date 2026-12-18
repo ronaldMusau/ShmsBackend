@@ -8,8 +8,9 @@ namespace ShmsBackend.Api.Services.Payment;
 
 /// <summary>
 /// Fixes the reconciliation findings that can be fixed safely, then records them as reconciled by "System (auto)".
-///  1. A success callback was received and stored but never applied: the stored callback is applied again (the same path a live
-///     callback takes, which ignores duplicates).
+///  1. A success callback was received and stored but never applied: it is applied again (the same path a live callback takes,
+///     which ignores duplicates) ONLY after M-Pesa's own status check says the prompt was paid. If M-Pesa says it was not paid,
+///     the stored callback is marked rejected and is never applied. A callback rejected when it arrived is never replayed.
 ///  2. A prompt is stuck or has no result, and M-Pesa says it was NOT paid: the prompt is closed as failed.
 /// Never changes a payment on a guess: when M-Pesa says "paid" but no callback was stored there is no receipt or amount to apply,
 /// so that stays open for the accountant. Only prompts younger than M-Pesa's 3-day lookup window are asked about.
@@ -46,7 +47,8 @@ public class ReconciliationHealer
                 // a callback received in the last 2 minutes may still be mid-processing by the live callback; leave it alone
                 var settled = now.AddMinutes(-2);
                 var stored = await _db.MpesaCallbackLogs
-                    .Where(l => l.CheckoutRequestId == cid && l.ResultCode == 0 && !l.Applied && l.ReceivedAt < settled)
+                    .Where(l => l.CheckoutRequestId == cid && l.ResultCode == 0 && !l.Applied && l.ReceivedAt < settled
+                                && (l.Error == null || !l.Error.StartsWith(CallbackLogMarks.RejectedPrefix)))
                     .OrderByDescending(l => l.ReceivedAt).FirstOrDefaultAsync();
                 // A rent prompt that is no longer its row's newest one is refused by the payment code as a possible duplicate,
                 // so it is never replayed here: a person records it from Reconciliation.
@@ -54,6 +56,27 @@ public class ReconciliationHealer
                 var superseded = rentAtt?.Payment != null && rentAtt.Payment.CheckoutRequestId != cid;
                 if (stored != null && !superseded)
                 {
+                    // A stored callback is only a claim. M-Pesa itself must say the prompt was paid before it is applied.
+                    if (queries >= maxMpesaQueries) continue; // asked enough this run; the next run asks
+                    queries++;
+                    if (queries > 1) await Task.Delay(1500); // M-Pesa limits how fast it can be asked
+                    var q = await _mpesa.QuerySTKStatusAsync(cid);
+                    if (q.ResultDesc == "RATE_LIMITED") { _log.LogWarning("M-Pesa is rate limiting status checks; the rest wait for the next run"); queries = maxMpesaQueries; continue; }
+                    var plan = CallbackLogMarks.ReplayPlanFor(q.ResultCode);
+                    if (plan == ReplayPlan.Wait) continue; // no definite answer yet
+                    if (plan == ReplayPlan.Reject)
+                    {
+                        stored.Error = CallbackLogMarks.Rejected;
+                        await _db.SaveChangesAsync();
+                        _log.LogWarning("Stored success callback for {Checkout} rejected: M-Pesa says the prompt was not paid ({Desc})", cid, q.ResultDesc);
+                        if (await CloseAttemptAsync(cid, q.ResultCode, q.ResultDesc))
+                        {
+                            await RecordAsync(i, $"A stored callback said this prompt was paid, but M-Pesa says it was not ({q.ResultDesc}). The callback was rejected and the prompt closed as failed.", $"Not paid: {q.ResultDesc}");
+                            healed.Add(i.Key);
+                        }
+                        continue;
+                    }
+
                     var cb = JsonSerializer.Deserialize<MpesaCallback>(stored.RawJson);
                     if (cb != null)
                     {
@@ -139,4 +162,27 @@ public class ReconciliationHealer
         });
         await _db.SaveChangesAsync();
     }
+}
+
+/// <summary>What reconciliation does with a stored success callback, given M-Pesa's own status answer.</summary>
+public enum ReplayPlan { Replay, Reject, Wait }
+
+/// <summary>Marks on stored M-Pesa callbacks (MpesaCallbackLog.Error).</summary>
+public static class CallbackLogMarks
+{
+    public const string RejectedPrefix = "Rejected:";
+    /// <summary>M-Pesa's status check said the prompt was not paid: the callback is never applied, by anyone.</summary>
+    public const string Rejected = "Rejected: M-Pesa's status check says this prompt was not paid. Never applied.";
+
+    public static bool IsRejected(string? error) => error != null && error.StartsWith(RejectedPrefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// "0" = paid: replay. No answer, or 4999 (still processing): wait for the next run. Any other code = M-Pesa says not paid: reject.
+    /// </summary>
+    public static ReplayPlan ReplayPlanFor(string? statusCode) => statusCode switch
+    {
+        "0" => ReplayPlan.Replay,
+        null or "" or "4999" => ReplayPlan.Wait,
+        _ => ReplayPlan.Reject
+    };
 }

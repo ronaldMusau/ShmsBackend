@@ -384,6 +384,12 @@ public class PaymentController : ControllerBase
                     _logger.LogWarning(
                         "M-Pesa callback claimed success for {CheckoutRequestId} but M-Pesa's own status says it did not succeed — ignored",
                         callback.Body.stkCallback.CheckoutRequestID);
+                    // Mark the stored copy as rejected, so reconciliation never applies it later.
+                    if (callbackLog != null)
+                    {
+                        try { callbackLog.Error = CallbackLogMarks.Rejected; await _context.SaveChangesAsync(); }
+                        catch (Exception markEx) { _logger.LogError(markEx, "Could not mark the stored callback as rejected"); }
+                    }
                     return Ok(new { ResultCode = 0, ResultDesc = "Accepted" });
                 }
                 if (confirmed == null)
