@@ -78,12 +78,12 @@ public class PaymentController : ControllerBase
                     return StatusCode(403, new { success = false, message = "You are not authorized to initiate payments for this flat." });
             }
 
-            var openSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow;
+            var (openSince, liveSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
             var existingProcessing = await _context.PaymentCheckoutAttempts
-                .Where(a => (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing
-                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed
-                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
-                         && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == dto.TenantId && !a.Payment.IsDeleted)
+                .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == dto.TenantId && !a.Payment.IsDeleted
+                         && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
+                             || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
+                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)))
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
                 return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
@@ -286,12 +286,12 @@ public class PaymentController : ControllerBase
 
             // Checked before the row is reset below — clearing CheckoutRequestId/RequestedDistributionAmount under a
             // push that's still in flight would misroute its callback.
-            var openSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow;
+            var (openSince, liveSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
             var existingProcessing = await _context.PaymentCheckoutAttempts
-                .Where(a => (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing
-                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed
-                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
-                         && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == payment.TenantId && !a.Payment.IsDeleted)
+                .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == payment.TenantId && !a.Payment.IsDeleted
+                         && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
+                             || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
+                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)))
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
                 return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
@@ -523,7 +523,7 @@ public class PaymentController : ControllerBase
             if (role == "Agent" && !await _context.AgentFlats.AnyAsync(a => a.AgentId == me && a.FlatId == payment.FlatId)) return Forbid();
 
             var outcome = PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode, attempt.CreatedAt, DateTime.UtcNow,
-                payment.MpesaReceiptNumber, forStaff);
+                payment.MpesaReceiptNumber, forStaff, attempt.ResultDesc);
 
             return Ok(new
             {

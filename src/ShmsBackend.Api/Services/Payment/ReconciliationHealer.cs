@@ -183,6 +183,12 @@ public static class CallbackLogMarks
     public static bool IsHeld(string? error) => error != null && error.StartsWith(HeldPrefix, StringComparison.Ordinal);
 
     /// <summary>
+    /// Set on an attempt whose prompt expired with no answer from M-Pesa, once the payer has been told they may pay again.
+    /// It no longer blocks a new prompt; it is still asked about in the background until M-Pesa answers.
+    /// </summary>
+    public const string NoAnswer = "No answer: the prompt expired without an answer from M-Pesa. The payer was told they may pay again.";
+
+    /// <summary>
     /// "0" = paid: replay. No answer, or 4999 (still processing): wait for the next run. Any other code = M-Pesa says not paid: reject.
     /// </summary>
     public static ReplayPlan ReplayPlanFor(string? statusCode) => statusCode switch

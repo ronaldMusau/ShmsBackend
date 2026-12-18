@@ -1231,7 +1231,7 @@ public class PaymentService : IPaymentService
     {
         var tenantName = $"{payment.Tenant?.FirstName} {payment.Tenant?.LastName}".Trim();
         if (tenantName.Length == 0) tenantName = "the tenant";
-        var outcome = PaymentAttemptOutcome.Describe(status, resultCode, attempt?.CreatedAt ?? DateTime.UtcNow, DateTime.UtcNow, receipt);
+        var outcome = PaymentAttemptOutcome.Describe(status, resultCode, attempt?.CreatedAt ?? DateTime.UtcNow, DateTime.UtcNow, receipt, attempt?.ResultDesc);
         var notice = PaymentNoticeText.Build(outcome, amount, $"House {payment.House?.HouseNumber}", tenantName);
         if (notice == null) return Task.CompletedTask;
         return new PaymentOutcomeNotifier(_context, _notificationService, _emailService, _logger)

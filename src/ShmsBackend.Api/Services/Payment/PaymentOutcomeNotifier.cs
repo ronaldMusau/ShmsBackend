@@ -52,6 +52,15 @@ public static class PaymentNoticeText
                     $"{tenantName}: {PaymentAttemptOutcome.ForStaff(outcome).Message} ({label})",
                     SendEmail: false);
 
+            case AttemptOutcomeKind.NoAnswer:
+                // The prompt expired with no word from M-Pesa: the payer may have left the screen, so they are told they can pay
+                // again. In-app and push only, like a failed attempt; it never says that no money was taken.
+                return new PaymentNotice(
+                    $"Payment not confirmed - {label}",
+                    $"{outcome.Message}{amountPart} ({label})",
+                    $"{tenantName}: {PaymentAttemptOutcome.ForStaff(outcome).Message}{amountPart} ({label})",
+                    SendEmail: false);
+
             default:
                 return null;
         }

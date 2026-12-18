@@ -635,7 +635,7 @@ public class ComplaintController : ControllerBase
             return Ok(new { success = true, data = new { attemptStatus = "Processing",
                 outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View("Processing", null, now, now, null, forStaff: true) } });
         var outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode,
-            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff: true);
+            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff: true, resultDesc: attempt.ResultDesc);
         return Ok(new { success = true, data = new { attemptStatus = attempt.AttemptStatus, attempt.ResultDesc, paidAt = attempt.Complaint?.TenantChargePaidAt, outcome } });
     }
 

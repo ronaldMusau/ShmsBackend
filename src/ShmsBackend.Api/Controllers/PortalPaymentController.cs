@@ -206,14 +206,14 @@ public class PortalPaymentController : ControllerBase
             if (payingTenant != null && TenantAccessHelper.IsReadOnlyUntilMoveIn(payingTenant))
                 return BadRequest(new { success = false, message = "Your account is read-only until your move-in month arrives." });
 
-            // Any prompt M-Pesa has not finally answered blocks a new one, including ones our screens gave up waiting on:
-            // the customer may still pay the first prompt, and a second one would charge them twice.
-            var openSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow;
+            // A prompt that may still be paid, or that shows a sign of payment, blocks a new one: a second prompt could charge twice.
+            // One with no answer stops blocking once it has expired on the phone (AttemptStatuses.BlocksNewPrompt).
+            var (openSince, liveSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
             var existingProcessing = await _context.PaymentCheckoutAttempts
-                .Where(a => (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing
-                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed
-                          || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
-                         && a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == userId && !a.Payment.IsDeleted)
+                .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == userId && !a.Payment.IsDeleted
+                         && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
+                             || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
+                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)))
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
                 return BadRequest(new { success = false, stillConfirming = true, message = "A payment is still being confirmed with M-Pesa. Please do not pay again. We will notify you as soon as it is confirmed." });

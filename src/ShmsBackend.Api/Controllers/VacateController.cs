@@ -1723,20 +1723,31 @@ public class VacateController : ControllerBase
         if (vacateRequest.Status == "Rejected" && dto.Outcome != "Rejected")
             return BadRequest(new { success = false, message = "Outcome must be 'Approved' when internal approval succeeded, or 'Rejected' when closing out a rejected request." });
 
-        // Re-approval after an appeal must not void a settlement that already has money on it — either
-        // already paid (tenant paid / refund paid) or with an STK push still awaiting its callback.
+        // Re-approval after an appeal must not void a settlement that already has money on it: already paid
+        // (tenant paid / refund paid), M-Pesa saying a prompt was paid, a success callback held for confirmation,
+        // or a prompt that can still be paid on the phone. A prompt nobody answered stops blocking once it has
+        // expired (AttemptStatuses.PromptLife); the accountants are told below, and any money that still arrives
+        // for the voided settlement is never applied and is flagged to them by the callback.
         // Checked before anything is saved so a refusal leaves the request exactly as it was.
+        var unansweredOnPrior = new List<string>();
         if (dto.Outcome == "Approved")
         {
+            var liveSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.PromptLife;
             var hasPaymentOnPrior = await _context.VacateSettlements
                 .Where(s => s.VacateRequestId == id && !s.IsVoided)
                 .AnyAsync(s => s.PaidAt != null
-                    || _context.VacateCheckoutAttempts.Any(a => a.VacateSettlementId == s.Id
-                        && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
-                        && a.ProcessedAt == null));
+                    || _context.VacateCheckoutAttempts.Any(a => a.VacateSettlementId == s.Id && a.ProcessedAt == null
+                        && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
+                            || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
+                            || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince))));
 
             if (hasPaymentOnPrior)
                 return BadRequest(new { success = false, message = "This vacate request's existing settlement already has a payment completed or in progress. Resolve it manually before re-approving." });
+
+            unansweredOnPrior = await _context.VacateCheckoutAttempts
+                .Where(a => a.VacateSettlement!.VacateRequestId == id && !a.VacateSettlement.IsVoided && a.ProcessedAt == null
+                    && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed))
+                .Select(a => a.CheckoutRequestId).ToListAsync();
         }
 
         var house = await _context.Houses.FirstOrDefaultAsync(h => h.Id == vacateRequest.HouseId);
@@ -1768,6 +1779,20 @@ public class VacateController : ControllerBase
                 f.IsVoided = true;
 
             var settlementResult = await _paymentService.CalculateVacateSettlementAsync(vacateRequest.Id);
+
+            // The voided settlement had prompts M-Pesa never answered. They can no longer be paid, but tell the accountants
+            // so that a late payment for one of them is expected and checked (the callback will not apply it).
+            if (unansweredOnPrior.Count > 0)
+            {
+                try
+                {
+                    await _notificationService.SendToRolesAsync(
+                        new[] { NotificationAudience.SuperAdmin, NotificationAudience.Admin, NotificationAudience.Manager, NotificationAudience.Accountant },
+                        $"The vacate request for house {houseNumber} was re-approved while its earlier settlement had {unansweredOnPrior.Count} M-Pesa prompt(s) that M-Pesa never answered. They have expired and can no longer be paid. If money for one of them still arrives, it will not be applied and will be flagged for you to check. CheckoutRequestId: {string.Join(", ", unansweredOnPrior)}",
+                        "payment");
+                }
+                catch (Exception ex) { _logger.LogError(ex, "Failed to tell the accountants about unanswered prompts on a re-approved vacate"); }
+            }
 
             var tenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == vacateRequest.TenantId);
             if (tenant != null)
@@ -1838,10 +1863,13 @@ public class VacateController : ControllerBase
         await _context.Entry(settlement).ReloadAsync();
         if (settlement.PaidAt != null || settlement.IsVoided)
             return BadRequest(new { success = false, message = "This settlement has already been paid." });
-        var openSince = DateTime.UtcNow - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow;
+        // Same rule as rent: a sign of payment blocks for the whole window, an unanswered prompt only while it can still be paid.
+        var (openSince, liveSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
         var openAttempt = await _context.VacateCheckoutAttempts.AnyAsync(a => a.VacateSettlementId == settlementId
-            && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa)
-            && a.ProcessedAt == null && a.CreatedAt > openSince);
+            && a.ProcessedAt == null && a.CreatedAt > openSince
+            && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
+                || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
+                || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)));
         if (openAttempt)
             return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this settlement is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
 
@@ -1942,7 +1970,7 @@ public class VacateController : ControllerBase
             return Forbid();
 
         var outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode,
-            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff);
+            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff, attempt.ResultDesc);
 
         return Ok(new
         {

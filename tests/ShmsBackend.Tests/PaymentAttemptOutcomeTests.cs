@@ -27,7 +27,8 @@ public class PaymentAttemptOutcomeTests
     [Fact]
     public void Processing_attempt_past_the_waiting_window_says_confirming_not_failed()
     {
-        var o = Describe(AttemptStatuses.Processing, ageSeconds: 200);
+        // Past the 60-second waiting window but within the 90 seconds the prompt can still be paid.
+        var o = Describe(AttemptStatuses.Processing, ageSeconds: 75);
         o.Kind.Should().Be(AttemptOutcomeKind.Confirming);
         o.CanRetry.Should().BeFalse();
         o.Message.Should().Contain("do not pay again");
@@ -170,7 +171,8 @@ public class PaymentAttemptOutcomeTests
     [Fact]
     public void Staff_are_never_told_to_retry_while_mpesa_is_still_confirming()
     {
-        var staff = PaymentAttemptOutcome.View(AttemptStatuses.Unconfirmed, null, Now.AddMinutes(-5), Now, null, forStaff: true);
+        // Past the waiting window but still within the prompt's life on the phone.
+        var staff = PaymentAttemptOutcome.View(AttemptStatuses.Unconfirmed, null, Now.AddSeconds(-75), Now, null, forStaff: true);
         staff.Kind.Should().Be("Confirming");
         staff.CanRetry.Should().BeFalse();
         staff.IsFinal.Should().BeFalse();

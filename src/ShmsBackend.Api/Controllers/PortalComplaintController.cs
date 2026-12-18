@@ -792,7 +792,7 @@ public class PortalComplaintController : ControllerBase
                 outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View("Processing", null, now, now, null, forStaff: false) } });
         if (attempt.Complaint?.TenantId != tenantId) return Forbid();
         var outcome = ShmsBackend.Api.Services.Payment.PaymentAttemptOutcome.View(attempt.AttemptStatus, attempt.ResultCode,
-            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff: false);
+            attempt.CreatedAt, now, attempt.MpesaReceiptNumber, forStaff: false, resultDesc: attempt.ResultDesc);
         return Ok(new { success = true, data = new { attemptStatus = attempt.AttemptStatus, attempt.ResultDesc, paidAt = attempt.Complaint?.TenantChargePaidAt, outcome } });
     }
 

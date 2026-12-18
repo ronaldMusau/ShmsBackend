@@ -44,13 +44,14 @@ public static class ComplaintChargeHelper
         if (!IsChargeOutstanding(complaint))
             return (null, "There is no outstanding charge on this complaint.");
 
-        // A prompt M-Pesa has not finally answered blocks a new one, including one a screen gave up waiting on:
-        // the payer may still pay it, and a second prompt would charge them twice.
-        var openSince = DateTime.UtcNow - AttemptStatuses.OpenWindow;
+        // A prompt that may still be paid, or that shows a sign of payment, blocks a new one: a second prompt could charge twice.
+        // One with no answer stops blocking once it has expired on the phone (AttemptStatuses.BlocksNewPrompt).
+        var (openSince, liveSince) = AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
         var inFlight = await ctx.ComplaintCheckoutAttempts
-            .AnyAsync(a => a.ComplaintId == complaint.Id
-                           && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed || a.AttemptStatus == AttemptStatuses.PaidAtMpesa)
-                           && a.ProcessedAt == null && a.CreatedAt > openSince);
+            .AnyAsync(a => a.ComplaintId == complaint.Id && a.ProcessedAt == null && a.CreatedAt > openSince
+                           && (a.AttemptStatus == AttemptStatuses.PaidAtMpesa
+                               || (a.AttemptStatus == AttemptStatuses.Unconfirmed && a.ResultDesc == CallbackLogMarks.Held)
+                               || ((a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)));
         if (inFlight)
             return (null, StillConfirmingMessage);
 

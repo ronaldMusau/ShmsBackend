@@ -24,6 +24,33 @@ public static class AttemptStatuses
     /// <summary>True while M-Pesa has not given a final answer. No new payment prompt is allowed for the tenant while one is open.</summary>
     public static bool IsOpen(string? status) =>
         status == Processing || status == Unconfirmed || status == PaidAtMpesa;
+
+    /// <summary>
+    /// How long a prompt can still be paid. M-Pesa expires an unanswered prompt on the phone after about a minute, and a
+    /// correct PIN brings the callback within about 15 seconds (9-15 s in live tests), so 90 seconds covers a PIN entered at
+    /// the last moment. After that nobody can pay it, so a second prompt cannot charge twice. A cancel or wrong PIN is
+    /// answered by M-Pesa at once and never waits for this.
+    /// </summary>
+    public static readonly TimeSpan PromptLife = TimeSpan.FromSeconds(90);
+
+    /// <summary>
+    /// Whether an open attempt still stops a new prompt. Only attempts with a sign of payment keep blocking for the whole
+    /// <see cref="OpenWindow"/>: M-Pesa said it was paid (PaidAtMpesa), or a success callback arrived and is held for
+    /// M-Pesa's confirmation. A prompt with no answer at all blocks only while it can still be paid on the phone
+    /// (<see cref="PromptLife"/>). It is still asked about in the background for the whole window; if M-Pesa later says
+    /// it was paid, it is recorded, or flagged as a possible second charge if a newer payment already settled the bill.
+    /// Keep in step with <see cref="BlocksNewPromptSql"/>.
+    /// </summary>
+    public static bool BlocksNewPrompt(string? status, string? resultDesc, DateTime? processedAt, DateTime createdAtUtc, DateTime nowUtc)
+    {
+        if (processedAt != null || createdAtUtc <= nowUtc - OpenWindow) return false;
+        if (status == PaidAtMpesa) return true;
+        if (status == Unconfirmed && resultDesc == CallbackLogMarks.Held) return true;
+        return (status == Processing || status == Unconfirmed) && createdAtUtc > nowUtc - PromptLife;
+    }
+
+    /// <summary>The two cut-offs the database queries use for <see cref="BlocksNewPrompt"/>: (open since, still payable since).</summary>
+    public static (DateTime OpenSince, DateTime LiveSince) BlocksNewPromptSql(DateTime nowUtc) => (nowUtc - OpenWindow, nowUtc - PromptLife);
 }
 
 public enum AttemptOutcomeKind
@@ -36,7 +63,9 @@ public enum AttemptOutcomeKind
     WrongPin,
     Cancelled,
     Expired,
-    Failed
+    Failed,
+    /// <summary>M-Pesa never answered and the prompt has expired on the phone. Not "no money was taken": we do not know.</summary>
+    NoAnswer
 }
 
 /// <param name="IsFinal">M-Pesa has given its last word on this attempt.</param>
@@ -53,14 +82,16 @@ public record AttemptOutcomeView(string Kind, string Message, bool IsFinal, bool
 /// </summary>
 public static class PaymentAttemptOutcome
 {
-    /// <summary>How long we show "check your phone" before we say we are still confirming.</summary>
-    public static readonly TimeSpan WaitingWindow = TimeSpan.FromSeconds(120);
+    /// <summary>How long we show "check your phone" (about the prompt's life on the phone) before we say we are still confirming.</summary>
+    public static readonly TimeSpan WaitingWindow = TimeSpan.FromSeconds(60);
 
     private const string NoMoneyTaken = "No money was taken.";
 
     public static AttemptOutcome Describe(
-        string? attemptStatus, string? resultCode, DateTime createdAtUtc, DateTime nowUtc, string? receipt = null)
+        string? attemptStatus, string? resultCode, DateTime createdAtUtc, DateTime nowUtc, string? receipt = null, string? resultDesc = null)
     {
+        // Past the prompt's life with no answer and no sign of payment: the person may pay again (the new prompt is allowed).
+        var expiredUnanswered = nowUtc - createdAtUtc >= AttemptStatuses.PromptLife && resultDesc != CallbackLogMarks.Held;
         var code = (resultCode ?? string.Empty).Trim();
 
         switch (attemptStatus)
@@ -78,17 +109,17 @@ public static class PaymentAttemptOutcome
             case AttemptStatuses.Processing:
                 return nowUtc - createdAtUtc < WaitingWindow
                     ? new(AttemptOutcomeKind.Waiting, "Check your phone and enter your M-Pesa PIN.", false, false)
-                    : Confirming();
+                    : expiredUnanswered ? NoAnswer() : Confirming();
 
             case AttemptStatuses.Unconfirmed:
-                return Confirming();
+                return expiredUnanswered ? NoAnswer() : Confirming();
 
             case AttemptStatuses.Cancelled:
                 return Cancelled();
 
             case AttemptStatuses.Failed:
                 // A "Failed" row with no M-Pesa result code is one of our own timeouts, not an answer from M-Pesa.
-                if (code.Length == 0) return Confirming();
+                if (code.Length == 0) return expiredUnanswered ? NoAnswer() : Confirming();
                 return ByCode(code);
 
             default:
@@ -102,9 +133,9 @@ public static class PaymentAttemptOutcome
     /// tenant ("the tenant cancelled") instead of "you cancelled"; the decision itself (final, retry) never changes.
     /// </summary>
     public static AttemptOutcomeView View(
-        string? attemptStatus, string? resultCode, DateTime createdAtUtc, DateTime nowUtc, string? receipt, bool forStaff)
+        string? attemptStatus, string? resultCode, DateTime createdAtUtc, DateTime nowUtc, string? receipt, bool forStaff, string? resultDesc = null)
     {
-        var o = Describe(attemptStatus, resultCode, createdAtUtc, nowUtc, receipt);
+        var o = Describe(attemptStatus, resultCode, createdAtUtc, nowUtc, receipt, resultDesc);
         if (forStaff) o = ForStaff(o);
         return new AttemptOutcomeView(o.Kind.ToString(), o.Message, o.IsFinal, o.CanRetry);
     }
@@ -118,6 +149,7 @@ public static class PaymentAttemptOutcome
         AttemptOutcomeKind.WrongPin => o with { Message = $"The tenant entered a wrong M-Pesa PIN. {NoMoneyTaken} You can try again." },
         AttemptOutcomeKind.Cancelled => o with { Message = $"The tenant cancelled the prompt. {NoMoneyTaken}" },
         AttemptOutcomeKind.Expired => o with { Message = $"The prompt expired before the tenant entered a PIN. {NoMoneyTaken}" },
+        AttemptOutcomeKind.NoAnswer => o with { Message = "M-Pesa did not answer this prompt and it has expired, so it can no longer be paid. You can send a new prompt. If money did leave the tenant's account, it will be recorded automatically and you will be notified." },
         _ => o
     };
 
@@ -139,6 +171,11 @@ public static class PaymentAttemptOutcome
 
     private static AttemptOutcome Cancelled() =>
         new(AttemptOutcomeKind.Cancelled, $"You cancelled the prompt. {NoMoneyTaken}", true, true);
+
+    private static AttemptOutcome NoAnswer() =>
+        new(AttemptOutcomeKind.NoAnswer,
+            "M-Pesa did not answer this prompt and it has expired, so it can no longer be paid. You can pay again. If money did leave your account, it will be recorded automatically and we will notify you.",
+            true, true);
 
     private static AttemptOutcome Confirming() =>
         new(AttemptOutcomeKind.Confirming,

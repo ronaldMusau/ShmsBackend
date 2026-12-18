@@ -99,6 +99,8 @@ public class PromptAutoCheckService : BackgroundService
         {
             try { await RunOnceAsync(ct); }
             catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "Automatic M-Pesa check failed"); }
+            try { await TellExpiredUnansweredAsync(ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { _log.LogError(ex, "Telling payers about expired prompts failed"); }
             try { await Task.Delay(Tick, ct); } catch (OperationCanceledException) { return; }
         }
     }
@@ -280,7 +282,7 @@ public class PromptAutoCheckService : BackgroundService
 
             var name = $"{p.Tenant?.FirstName} {p.Tenant?.LastName}".Trim();
             if (name.Length == 0) name = "the tenant";
-            var outcome = PaymentAttemptOutcome.Describe(a.AttemptStatus, a.ResultCode, a.CreatedAt, DateTime.UtcNow);
+            var outcome = PaymentAttemptOutcome.Describe(a.AttemptStatus, a.ResultCode, a.CreatedAt, DateTime.UtcNow, null, a.ResultDesc);
             var notice = PaymentNoticeText.Build(outcome, a.RequestedAmount - (a.ServiceChargeAmount ?? 0m), $"House {p.House?.HouseNumber}", name);
             if (notice == null) return;
             await new PaymentOutcomeNotifier(db, sp.GetRequiredService<INotificationService>(), sp.GetRequiredService<IEmailService>(), _log)
@@ -290,6 +292,109 @@ public class PromptAutoCheckService : BackgroundService
         {
             _log.LogWarning(ex, "Could not tell the payer about prompt {Checkout}", checkout);
         }
+    }
+
+    /// <summary>Only prompts this recent are announced; older ones (e.g. from before this rule existed) are marked quietly.</summary>
+    private static readonly TimeSpan AnnounceWithin = TimeSpan.FromHours(1);
+
+    /// <summary>
+    /// A prompt that expired with no answer from M-Pesa no longer blocks a new one (AttemptStatuses.BlocksNewPrompt). The payer
+    /// may have left the screen after being told "we will notify you", so they (and the staff member who sent it) are told once
+    /// that it was not confirmed and they can pay again. The attempt is marked in the same conditional update that claims the
+    /// notice, so it is sent once even across restarts, and never over a callback or a "paid" answer landing at the same moment.
+    /// It stays open and is still asked about in the background until M-Pesa answers.
+    /// </summary>
+    private async Task TellExpiredUnansweredAsync(CancellationToken ct)
+    {
+        using var scope = _sp.CreateScope();
+        var sp = scope.ServiceProvider;
+        var db = sp.GetRequiredService<ShmsDbContext>();
+        var now = DateTime.UtcNow;
+        var (openSince, liveSince) = AttemptStatuses.BlocksNewPromptSql(now);
+        var announceSince = now - AnnounceWithin;
+        const string held = CallbackLogMarks.Held, marked = CallbackLogMarks.NoAnswer;
+        string unconfirmed = AttemptStatuses.Unconfirmed, processing = AttemptStatuses.Processing;
+
+        // Rent
+        var rent = await db.PaymentCheckoutAttempts.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.CreatedAt <= liveSince
+                        && (a.AttemptStatus == processing || a.AttemptStatus == unconfirmed)
+                        && (a.ResultDesc == null || (a.ResultDesc != held && a.ResultDesc != marked)))
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.Payment!.TenantId }).Take(10).ToListAsync(ct);
+        foreach (var a in rent)
+        {
+            var n = await db.PaymentCheckoutAttempts.IgnoreQueryFilters()
+                .Where(x => x.CheckoutRequestId == a.CheckoutRequestId && x.ProcessedAt == null
+                            && (x.AttemptStatus == processing || x.AttemptStatus == unconfirmed)
+                            && (x.ResultDesc == null || (x.ResultDesc != held && x.ResultDesc != marked)))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttemptStatus, unconfirmed).SetProperty(x => x.ResultDesc, marked), ct);
+            if (n == 0 || a.CreatedAt < announceSince) continue;
+            // Not if the tenant has already sent a newer prompt: they have moved on.
+            if (await db.PaymentCheckoutAttempts.IgnoreQueryFilters().AnyAsync(x => x.Payment!.TenantId == a.TenantId && x.CreatedAt > a.CreatedAt, ct)) continue;
+            _log.LogInformation("Prompt {Checkout} expired with no answer from M-Pesa; the payer was told they can pay again", a.CheckoutRequestId);
+            await TellRentPayerAsync(sp, db, a.CheckoutRequestId, ct);
+        }
+
+        var notifier = new PaymentOutcomeNotifier(db, sp.GetRequiredService<INotificationService>(), sp.GetRequiredService<IEmailService>(), _log);
+
+        // Complaint charges
+        var cmp = await db.ComplaintCheckoutAttempts.AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.CreatedAt <= liveSince
+                        && (a.AttemptStatus == processing || a.AttemptStatus == unconfirmed)
+                        && (a.ResultDesc == null || (a.ResultDesc != held && a.ResultDesc != marked)))
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.ComplaintId, a.Amount, a.PaidBy, a.InitiatedByAdminId }).Take(10).ToListAsync(ct);
+        foreach (var a in cmp)
+        {
+            var n = await db.ComplaintCheckoutAttempts
+                .Where(x => x.CheckoutRequestId == a.CheckoutRequestId && x.ProcessedAt == null
+                            && (x.AttemptStatus == processing || x.AttemptStatus == unconfirmed)
+                            && (x.ResultDesc == null || (x.ResultDesc != held && x.ResultDesc != marked)))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttemptStatus, unconfirmed).SetProperty(x => x.ResultDesc, marked), ct);
+            if (n == 0 || a.CreatedAt < announceSince) continue;
+            var c = await db.Complaints.AsNoTracking().Where(x => x.Id == a.ComplaintId)
+                .Select(x => new { x.TenantId, x.TicketNumber, x.TenantChargePaidAt }).FirstOrDefaultAsync(ct);
+            if (c == null || c.TenantChargePaidAt != null) continue;
+            var ct2 = await db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == c.TenantId).Select(x => new { x.FirstName, x.LastName }).FirstOrDefaultAsync(ct);
+            if (await db.ComplaintCheckoutAttempts.AnyAsync(x => x.ComplaintId == a.ComplaintId && x.CreatedAt > a.CreatedAt, ct)) continue;
+            var outcome = PaymentAttemptOutcome.Describe(unconfirmed, null, a.CreatedAt, DateTime.UtcNow, null, marked);
+            var notice = PaymentNoticeText.Build(outcome, a.Amount, $"Complaint {c.TicketNumber}", NameOf(ct2?.FirstName, ct2?.LastName));
+            if (notice == null) continue;
+            _log.LogInformation("Complaint prompt {Checkout} expired with no answer from M-Pesa; the payer was told they can pay again", a.CheckoutRequestId);
+            await notifier.NotifyAsync(c.TenantId, a.PaidBy == "Management" ? a.InitiatedByAdminId : null, notice, "Complaint", a.ComplaintId);
+        }
+
+        // Vacate settlements
+        var vac = await db.VacateCheckoutAttempts.AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.CreatedAt <= liveSince
+                        && (a.AttemptStatus == processing || a.AttemptStatus == unconfirmed)
+                        && (a.ResultDesc == null || (a.ResultDesc != held && a.ResultDesc != marked)))
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.VacateSettlementId, a.InitiatedByUserId }).Take(10).ToListAsync(ct);
+        foreach (var a in vac)
+        {
+            var n = await db.VacateCheckoutAttempts
+                .Where(x => x.CheckoutRequestId == a.CheckoutRequestId && x.ProcessedAt == null
+                            && (x.AttemptStatus == processing || x.AttemptStatus == unconfirmed)
+                            && (x.ResultDesc == null || (x.ResultDesc != held && x.ResultDesc != marked)))
+                .ExecuteUpdateAsync(s => s.SetProperty(x => x.AttemptStatus, unconfirmed).SetProperty(x => x.ResultDesc, marked), ct);
+            if (n == 0 || a.CreatedAt < announceSince) continue;
+            var st = await db.VacateSettlements.AsNoTracking().Where(x => x.Id == a.VacateSettlementId)
+                .Select(x => new { x.TenantId, x.HouseId, x.Amount, x.PaidAt, x.IsVoided }).FirstOrDefaultAsync(ct);
+            if (st == null || st.PaidAt != null || st.IsVoided) continue;
+            if (await db.VacateCheckoutAttempts.AnyAsync(x => x.VacateSettlementId == a.VacateSettlementId && x.CreatedAt > a.CreatedAt, ct)) continue;
+            var house = await db.Houses.IgnoreQueryFilters().AsNoTracking().Where(h => h.Id == st.HouseId).Select(h => h.HouseNumber).FirstOrDefaultAsync(ct);
+            var t = await db.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == st.TenantId).Select(x => new { x.FirstName, x.LastName }).FirstOrDefaultAsync(ct);
+            var outcome = PaymentAttemptOutcome.Describe(unconfirmed, null, a.CreatedAt, DateTime.UtcNow, null, marked);
+            var notice = PaymentNoticeText.Build(outcome, st.Amount, $"House {house} vacate settlement", NameOf(t?.FirstName, t?.LastName));
+            if (notice == null) continue;
+            _log.LogInformation("Vacate prompt {Checkout} expired with no answer from M-Pesa; the payer was told they can pay again", a.CheckoutRequestId);
+            await notifier.NotifyAsync(st.TenantId, a.InitiatedByUserId, notice, null, null);
+        }
+    }
+
+    private static string NameOf(string? first, string? last)
+    {
+        var name = $"{first} {last}".Trim();
+        return name.Length == 0 ? "the tenant" : name;
     }
 
     /// <summary>Only attempts that are still open are touched, in one conditional update, so a callback that lands at the same moment is never overwritten.</summary>
