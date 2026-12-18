@@ -722,10 +722,30 @@ public class PaymentService : IPaymentService
             payment.UpdatedAt = DateTime.UtcNow;
 
             List<(int month, int year, decimal applied)>? itemizedBreakdown = null;
-            var netCollected = details.Amount.Value - (payment.ServiceChargeAmount ?? 0m);
+            // The amount paid is what WE asked for in this prompt (stored on the attempt), never more than the callback says.
+            // The callback's own figure is not trusted on its own: M-Pesa's status check confirms paid or not, never the amount.
             var priorAmountPaid = payment.AmountPaid;
-            var capacity = Math.Max(0, payment.Amount - priorAmountPaid);
-            var appliedToThisRow = Math.Min(netCollected, capacity);
+            var amounts = RentCallbackAmounts.Compute(checkoutAttempt?.RequestedAmount, details.Amount.Value,
+                payment.ServiceChargeAmount ?? 0m, payment.Amount, priorAmountPaid, payment.RequestedDistributionAmount);
+            var netCollected = amounts.NetCollected;
+            var appliedToThisRow = amounts.AppliedToRow;
+            if (amounts.Mismatch)
+            {
+                _logger.LogWarning(
+                    "Callback amount {CallbackAmount} for {CheckoutRequestId} differs from the amount prompted {Requested}; applied the smaller ({Paid})",
+                    details.Amount.Value, checkoutRequestId, checkoutAttempt?.RequestedAmount, amounts.Paid);
+                try
+                {
+                    await _notificationService.SendToRolesAsync(
+                        new[] { NotificationAudience.SuperAdmin, NotificationAudience.Admin, NotificationAudience.Accountant },
+                        $"An M-Pesa callback for {payment.Tenant?.FirstName} {payment.Tenant?.LastName} (House {payment.House?.HouseNumber}) said KES {details.Amount.Value:N2}, but the prompt was for KES {checkoutAttempt?.RequestedAmount:N2}. Only KES {amounts.Paid:N2} was applied. Please check the M-Pesa statement. Receipt: {details.MpesaReceiptNumber}, CheckoutRequestId: {checkoutRequestId}",
+                        "payment");
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to send the callback amount mismatch alert");
+                }
+            }
 
             // Captured before payment.Balance is mutated below, so the reward formula later in this
             // method mirrors InitiatePaymentAsync's (Balance-or-Amount) exactly — the amount actually
@@ -874,8 +894,8 @@ public class PaymentService : IPaymentService
                     }
                 }
 
-                var distributionBase = payment.RequestedDistributionAmount ?? payment.AmountPaid;
-                var overpayment = distributionBase - capacity;
+                // Only money actually received in THIS transaction beyond this row goes to other months.
+                var overpayment = amounts.Overpayment;
                 if (overpayment > 0)
                 {
                     itemizedBreakdown = await _distributionService.DistributePaymentAsync(payment.TenantId, payment.HouseId,
@@ -912,7 +932,7 @@ public class PaymentService : IPaymentService
                 var pureRentTotal = payment.RequestedDistributionAmount ?? rentDueBeforeThisTransaction;
                 var totalRequested = pureRentTotal + serviceCharge;
                 var rewardableRatio = totalRequested > 0 ? pureRentTotal / totalRequested : 0m;
-                var rewardableAmount = details.Amount.Value * rewardableRatio;
+                var rewardableAmount = amounts.Paid * rewardableRatio;
 
                 rewardResult = await _rewardService.EarnPointsAsync(payment.TenantId, payment.HouseId, rewardableAmount, payment.IsInitialPayment, payment.Id);
             }
@@ -936,7 +956,7 @@ public class PaymentService : IPaymentService
                     await _notificationService.SendToRolesAsync(
                         new[] { NotificationAudience.SuperAdmin, NotificationAudience.Admin,
                                 NotificationAudience.Manager, NotificationAudience.Accountant },
-                        $"A payment of KES {details.Amount:N2} for {payment.Tenant?.FirstName} {payment.Tenant?.LastName} (House {payment.House?.HouseNumber}) succeeded after the system had already marked it as timed out. It has been applied — please verify no duplicate charge or retry confusion occurred. Receipt: {details.MpesaReceiptNumber}, CheckoutRequestId: {checkoutRequestId}",
+                        $"A payment of KES {amounts.Paid:N2} for {payment.Tenant?.FirstName} {payment.Tenant?.LastName} (House {payment.House?.HouseNumber}) succeeded after the system had already marked it as timed out. It has been applied — please verify no duplicate charge or retry confusion occurred. Receipt: {details.MpesaReceiptNumber}, CheckoutRequestId: {checkoutRequestId}",
                         "payment");
                 }
                 catch (Exception ex)
@@ -953,7 +973,7 @@ public class PaymentService : IPaymentService
                         payment.Tenant.Email,
                         payment.Tenant.FirstName,
                         details.MpesaReceiptNumber,
-                        details.Amount.Value,
+                        amounts.Paid,
                         itemizedBreakdown,
                         payment.House!.HouseNumber,
                         payment.House.Flat?.FlatName ?? "",

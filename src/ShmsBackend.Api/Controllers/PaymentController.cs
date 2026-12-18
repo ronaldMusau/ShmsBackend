@@ -296,6 +296,26 @@ public class PaymentController : ControllerBase
             if (existingProcessing != null)
                 return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
 
+            // Money always settles the oldest month still owing first. A retry on a later month while an older one is owing
+            // would skip it, so it is refused; "Pay" anchors on the oldest month and carries any extra forward.
+            if (!payment.IsInitialPayment)
+            {
+                var olderOwing = await _context.Payments
+                    .Where(p => p.TenantId == payment.TenantId && p.HouseId == payment.HouseId && p.TenancyCycle == payment.TenancyCycle
+                             && p.Id != payment.Id && p.Balance > 0 && !p.IsDeleted
+                             && (p.Year < payment.Year || (p.Year == payment.Year && p.Month < payment.Month)))
+                    .OrderBy(p => p.Year).ThenBy(p => p.Month)
+                    .Select(p => new { p.Year, p.Month })
+                    .FirstOrDefaultAsync();
+                if (olderOwing != null)
+                    return BadRequest(new
+                    {
+                        success = false,
+                        errorType = "OlderMonthOwing",
+                        message = $"{new DateTime(olderOwing.Year, olderOwing.Month, 1):MMMM yyyy} is still owing. Payments settle the oldest month first, so use Pay for this tenant instead of retrying a later month."
+                    });
+            }
+
             var activeVacate = await _paymentService.GetActiveApprovedVacateRequestAsync(payment.TenantId);
             if (activeVacate != null
                 && IsAfterMonth(payment.Year, payment.Month, activeVacate.VacateYear, activeVacate.VacateMonth))
