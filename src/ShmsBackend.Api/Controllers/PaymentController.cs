@@ -413,9 +413,36 @@ public class PaymentController : ControllerBase
                     return Ok(new { ResultCode = 0, ResultDesc = "Accepted" });
                 }
                 if (confirmed == null)
+                {
+                    // No definite answer from M-Pesa in time: the callback alone is never enough to apply money. It is kept
+                    // as "held"; the automatic check records the payment from our stored amount once M-Pesa confirms it was
+                    // paid (and takes the receipt from this held copy), or reconciliation applies it after its own check.
                     _logger.LogWarning(
-                        "Could not confirm {CheckoutRequestId} with M-Pesa's status query; accepting the secret-authenticated callback",
+                        "Could not confirm {CheckoutRequestId} with M-Pesa's status query; the callback is held until M-Pesa confirms it",
                         callback.Body.stkCallback.CheckoutRequestID);
+                    if (callbackLog != null)
+                    {
+                        try { callbackLog.Error = CallbackLogMarks.Held; await _context.SaveChangesAsync(); }
+                        catch (Exception markEx) { _logger.LogError(markEx, "Could not mark the stored callback as held"); }
+                    }
+                    // The PIN was entered, so the payment screen stops saying "check your phone": it says we are confirming with
+                    // M-Pesa and will notify them, so they can leave the page. The automatic check picks Unconfirmed prompts up.
+                    try
+                    {
+                        var heldCid = callback.Body.stkCallback.CheckoutRequestID;
+                        await _context.PaymentCheckoutAttempts.IgnoreQueryFilters()
+                            .Where(a => a.CheckoutRequestId == heldCid && a.ProcessedAt == null && a.AttemptStatus == AttemptStatuses.Processing)
+                            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, AttemptStatuses.Unconfirmed).SetProperty(a => a.ResultDesc, CallbackLogMarks.Held));
+                        await _context.ComplaintCheckoutAttempts
+                            .Where(a => a.CheckoutRequestId == heldCid && a.ProcessedAt == null && a.AttemptStatus == AttemptStatuses.Processing)
+                            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, AttemptStatuses.Unconfirmed).SetProperty(a => a.ResultDesc, CallbackLogMarks.Held));
+                        await _context.VacateCheckoutAttempts
+                            .Where(a => a.CheckoutRequestId == heldCid && a.ProcessedAt == null && a.AttemptStatus == AttemptStatuses.Processing)
+                            .ExecuteUpdateAsync(s => s.SetProperty(a => a.AttemptStatus, AttemptStatuses.Unconfirmed).SetProperty(a => a.ResultDesc, CallbackLogMarks.Held));
+                    }
+                    catch (Exception holdEx) { _logger.LogError(holdEx, "Could not mark the prompt as being confirmed"); }
+                    return Ok(new { ResultCode = 0, ResultDesc = "Accepted" });
+                }
             }
 
             await _paymentService.ProcessCallbackAsync(callback);

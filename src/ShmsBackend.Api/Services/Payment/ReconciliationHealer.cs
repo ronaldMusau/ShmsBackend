@@ -176,6 +176,12 @@ public static class CallbackLogMarks
 
     public static bool IsRejected(string? error) => error != null && error.StartsWith(RejectedPrefix, StringComparison.Ordinal);
 
+    public const string HeldPrefix = "Held:";
+    /// <summary>M-Pesa's status check gave no answer when the callback arrived: nothing was applied; it waits for M-Pesa to confirm.</summary>
+    public const string Held = "Held: M-Pesa's status check gave no answer when this arrived. Applied only after M-Pesa confirms it was paid.";
+
+    public static bool IsHeld(string? error) => error != null && error.StartsWith(HeldPrefix, StringComparison.Ordinal);
+
     /// <summary>
     /// "0" = paid: replay. No answer, or 4999 (still processing): wait for the next run. Any other code = M-Pesa says not paid: reject.
     /// </summary>

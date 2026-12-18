@@ -164,9 +164,23 @@ public class ConfirmedPaymentRecorder
         if (log != null) { log.Applied = true; log.AppliedAt = DateTime.UtcNow; await _db.SaveChangesAsync(); }
 
         await AddToReconciledAsync(cid, expected, receipt, by);
+
+        // A callback that arrived while M-Pesa's check could not answer was held, not applied. M-Pesa has now confirmed the
+        // prompt was paid, so its receipt number is attached (never its amount; the amount above is the one we prompted).
+        if (receipt == null)
+        {
+            var held = await HeldReceiptAsync(_db, cid, _mpesa);
+            if (held != null && await AttachLateReceiptAsync(_db, cid, held.Value.Receipt))
+            {
+                var heldLog = await _db.MpesaCallbackLogs.FirstAsync(l => l.Id == held.Value.LogId);
+                heldLog.Applied = true; heldLog.AppliedAt = DateTime.UtcNow; heldLog.Error = Cut("Receipt attached after M-Pesa confirmed the prompt was paid", 500);
+                await _db.SaveChangesAsync();
+                receipt = held.Value.Receipt;
+            }
+        }
         await _events.RecordAsync("Payments", "ReconciliationApply", "Warning",
             by.Automatic
-                ? $"Prompt {cid} (KES {expected:N2}) was recorded automatically after M-Pesa confirmed twice that it was paid; the receipt is to follow."
+                ? $"Prompt {cid} (KES {expected:N2}) was recorded automatically after M-Pesa confirmed twice that it was paid; " + (receipt != null ? $"receipt {receipt} was taken from the held callback." : "the receipt is to follow.")
                 : $"{by.Name} recorded M-Pesa receipt {receipt} (KES {expected:N2}) against prompt {cid} after M-Pesa confirmed it was paid.",
             by.UserId, by.Role);
         return new RecordResult(true, 200, receipt != null
@@ -228,6 +242,25 @@ public class ConfirmedPaymentRecorder
     /// A real M-Pesa callback that arrives after the payment was already recorded only fills in the receipt where it is
     /// still missing. Money is never applied twice. Returns true when a receipt was attached.
     /// </summary>
+    /// <summary>The receipt number from a held (not rejected, not applied) success callback for this prompt, if one was kept.</summary>
+    public static async Task<(Guid LogId, string Receipt)?> HeldReceiptAsync(ShmsDbContext db, string cid, IMpesaService mpesa)
+    {
+        var logs = await db.MpesaCallbackLogs
+            .Where(l => l.CheckoutRequestId == cid && l.ResultCode == 0 && !l.Applied && l.Error != null && l.Error.StartsWith(CallbackLogMarks.HeldPrefix))
+            .OrderByDescending(l => l.ReceivedAt).ToListAsync();
+        foreach (var l in logs)
+        {
+            try
+            {
+                var cb = System.Text.Json.JsonSerializer.Deserialize<MpesaCallback>(l.RawJson);
+                var r = cb == null ? null : mpesa.ExtractPaymentDetails(cb).MpesaReceiptNumber?.Trim().ToUpperInvariant();
+                if (r != null && System.Text.RegularExpressions.Regex.IsMatch(r, "^[A-Z0-9]{10}$")) return (l.Id, r);
+            }
+            catch (System.Text.Json.JsonException) { /* a malformed copy is skipped */ }
+        }
+        return null;
+    }
+
     public static async Task<bool> AttachLateReceiptAsync(ShmsDbContext db, string cid, string? receipt)
     {
         receipt = (receipt ?? "").Trim().ToUpperInvariant();

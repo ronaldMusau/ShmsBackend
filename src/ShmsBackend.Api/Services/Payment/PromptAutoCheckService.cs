@@ -42,6 +42,20 @@ public static class PromptCheckPlan
         return sinceLastCheck == null || sinceLastCheck.Value >= every;
     }
 
+    /// <summary>
+    /// A held prompt (its success callback arrived but M-Pesa's check could not answer then) is asked about every 10 s: the
+    /// callback is already here, so there is nothing to wait for. One "paid" answer, then the recorder's own, records it.
+    /// </summary>
+    public static readonly TimeSpan HeldCheckEvery = TimeSpan.FromSeconds(10);
+
+    /// <summary>Every 10 s for the first 10 minutes; after that every 5 minutes, so a prompt that cannot be settled does not keep asking.</summary>
+    public static bool HeldCheckDue(TimeSpan age, TimeSpan? sinceLastCheck)
+    {
+        if (age > AttemptStatuses.OpenWindow) return false;
+        var every = age < TimeSpan.FromMinutes(10) ? HeldCheckEvery - TimeSpan.FromSeconds(1) : TimeSpan.FromMinutes(5);
+        return sinceLastCheck == null || sinceLastCheck.Value >= every;
+    }
+
     /// <summary>The second "paid" check that lets a payment be recorded automatically waits at least this long after the first.</summary>
     public static readonly TimeSpan SecondConfirmationAfter = TimeSpan.FromMinutes(1);
 
@@ -109,6 +123,20 @@ public class PromptAutoCheckService : BackgroundService
             .Where(a => a.ProcessedAt == null && a.CreatedAt > since && (a.AttemptStatus == AttemptStatuses.Processing || a.AttemptStatus == AttemptStatuses.Unconfirmed))
             .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => open.Add((a.CheckoutRequestId, a.CreatedAt)));
 
+        // held prompts: the success callback is here and only M-Pesa's own "paid" is missing, so they get the fast path below
+        var held = new List<(string Checkout, DateTime Created)>();
+        (await db.PaymentCheckoutAttempts.IgnoreQueryFilters().AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > since && a.AttemptStatus == AttemptStatuses.Unconfirmed && a.ResultDesc == CallbackLogMarks.Held)
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => held.Add((a.CheckoutRequestId, a.CreatedAt)));
+        (await db.ComplaintCheckoutAttempts.AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > since && a.AttemptStatus == AttemptStatuses.Unconfirmed && a.ResultDesc == CallbackLogMarks.Held)
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => held.Add((a.CheckoutRequestId, a.CreatedAt)));
+        (await db.VacateCheckoutAttempts.AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > since && a.AttemptStatus == AttemptStatuses.Unconfirmed && a.ResultDesc == CallbackLogMarks.Held)
+            .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => held.Add((a.CheckoutRequestId, a.CreatedAt)));
+        var heldIds = held.Select(h => h.Checkout).ToHashSet();
+        open = open.Where(o => !heldIds.Contains(o.Checkout)).ToList();
+
         // prompts M-Pesa already confirmed once (PaidAtMpesa): asked again so they can be recorded automatically
         var confirmedOnce = new List<(string Checkout, DateTime Created)>();
         (await db.PaymentCheckoutAttempts.IgnoreQueryFilters().AsNoTracking()
@@ -122,7 +150,7 @@ public class PromptAutoCheckService : BackgroundService
             .Select(a => new { a.CheckoutRequestId, a.CreatedAt }).ToListAsync(ct)).ForEach(a => confirmedOnce.Add((a.CheckoutRequestId, a.CreatedAt)));
 
         // forget prompts that are no longer open
-        var openIds = open.Select(o => o.Checkout).Concat(confirmedOnce.Select(o => o.Checkout)).ToHashSet();
+        var openIds = open.Select(o => o.Checkout).Concat(confirmedOnce.Select(o => o.Checkout)).Concat(heldIds).ToHashSet();
         foreach (var k in _lastChecked.Keys.Where(k => !openIds.Contains(k)).ToList()) _lastChecked.Remove(k);
 
         var due = open.Where(o => !string.IsNullOrEmpty(o.Checkout)
@@ -131,6 +159,47 @@ public class PromptAutoCheckService : BackgroundService
             .Take(MaxQueriesPerTick).ToList();
 
         var first = true;
+
+        // Held prompts first: the tenant is on the "confirming" screen. A clear "paid" records it at once (the recorder asks
+        // M-Pesa once more, uses the amount we prompted and takes the receipt from the held callback); "not paid" closes it.
+        foreach (var o in held.Where(o => !string.IsNullOrEmpty(o.Checkout)
+                     && PromptCheckPlan.HeldCheckDue(now - o.Created, _lastChecked.TryGetValue(o.Checkout, out var l) ? now - l : null)).Take(3))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!first) await Task.Delay(1500, ct);
+            first = false;
+            _lastChecked[o.Checkout] = now;
+            try
+            {
+                var r = await mpesa.QuerySTKStatusAsync(o.Checkout);
+                if (r.ResultDesc == "RATE_LIMITED") return;
+                switch (CallbackLogMarks.ReplayPlanFor(r.ResultCode))
+                {
+                    case ReplayPlan.Wait:
+                        break;
+                    case ReplayPlan.Reject:
+                        await db.MpesaCallbackLogs
+                            .Where(l => l.CheckoutRequestId == o.Checkout && !l.Applied && l.Error != null && l.Error.StartsWith(CallbackLogMarks.HeldPrefix))
+                            .ExecuteUpdateAsync(s => s.SetProperty(l => l.Error, CallbackLogMarks.Rejected), ct);
+                        if (await healer.CloseAttemptAsync(o.Checkout, r.ResultCode, r.ResultDesc ?? string.Empty))
+                        {
+                            _log.LogWarning("Held prompt {Checkout}: M-Pesa says it was not paid ({Code}); the callback was rejected and the prompt closed", o.Checkout, r.ResultCode);
+                            await TellRentPayerAsync(scope.ServiceProvider, db, o.Checkout, ct);
+                        }
+                        break;
+                    case ReplayPlan.Replay:
+                        var res = await scope.ServiceProvider.GetRequiredService<ConfirmedPaymentRecorder>()
+                            .RecordAsync(o.Checkout, null, null, RecordedBy.Auto);
+                        if (res.Ok) _log.LogInformation("Held prompt {Checkout} recorded after M-Pesa confirmed it was paid", o.Checkout);
+                        else _log.LogWarning("Held prompt {Checkout} could not be recorded: {Reason}. It will be asked again.", o.Checkout, res.Message);
+                        break;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _log.LogWarning(ex, "Check of held prompt {Checkout} failed; it will be asked again", o.Checkout);
+            }
+        }
 
         foreach (var o in confirmedOnce.Where(o => !string.IsNullOrEmpty(o.Checkout)
                      && PromptCheckPlan.SecondConfirmationDue(_lastChecked.TryGetValue(o.Checkout, out var l) ? now - l : null)).Take(2))

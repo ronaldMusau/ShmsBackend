@@ -389,7 +389,9 @@ public class PaymentService : IPaymentService
 
         // A non-Processing status with no ProcessedAt means a timeout (scheduler sweep or client give-up)
         // already told the user this attempt failed, without M-Pesa ever having answered.
+        // A prompt held because M-Pesa's check could not answer was not timed out: no late-success warning for it.
         var wasTimeoutMarked = checkoutAttempt != null
+            && checkoutAttempt.ResultDesc != CallbackLogMarks.Held
             && (checkoutAttempt.AttemptStatus == "Failed" || checkoutAttempt.AttemptStatus == "Cancelled"
                 || checkoutAttempt.AttemptStatus == AttemptStatuses.Unconfirmed || checkoutAttempt.AttemptStatus == AttemptStatuses.PaidAtMpesa);
 
