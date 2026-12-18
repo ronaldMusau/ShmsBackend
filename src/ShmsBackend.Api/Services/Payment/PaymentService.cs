@@ -47,6 +47,7 @@ public class PaymentService : IPaymentService
     private readonly ICacheHelper _cacheHelper;
     private readonly VacateOwedCalculator _vacateOwedCalculator;
     private readonly ILogger<PaymentService> _logger;
+    private readonly ShmsBackend.Api.Services.Security.ISecurityEventService _securityEvents;
 
     public PaymentService(
         ShmsDbContext context,
@@ -59,8 +60,10 @@ public class PaymentService : IPaymentService
         IRewardService rewardService,
         ICacheHelper cacheHelper,
         VacateOwedCalculator vacateOwedCalculator,
-        ILogger<PaymentService> logger)
+        ILogger<PaymentService> logger,
+        ShmsBackend.Api.Services.Security.ISecurityEventService securityEvents)
     {
+        _securityEvents = securityEvents;
         _context = context;
         _mpesaService = mpesaService;
         _emailService = emailService;
@@ -357,6 +360,32 @@ public class PaymentService : IPaymentService
         }
     }
 
+    /// <summary>
+    /// F5: a success callback naming a different phone from the one we prompted is recorded as a security event. The payment
+    /// is still settled as usual (from the amount we stored), so this only warns. Vacate prompts do not keep the phone. Never throws.
+    /// </summary>
+    private async Task CheckCallbackPhoneAsync(string cid, PaymentCheckoutAttempt? rentAttempt, string? callbackPhone)
+    {
+        try
+        {
+            string? prompted = null;
+            if (rentAttempt != null)
+                prompted = await _context.Payments.IgnoreQueryFilters().Where(p => p.Id == rentAttempt.PaymentId).Select(p => p.PhoneNumber).FirstOrDefaultAsync();
+            else
+                prompted = await _context.ComplaintCheckoutAttempts.Where(a => a.CheckoutRequestId == cid).Select(a => a.PhoneNumber).FirstOrDefaultAsync();
+
+            if (CallbackPhoneCheck.Matches(prompted, callbackPhone) != false) return;
+            _logger.LogWarning("Callback for {CheckoutRequestId} names {CallbackPhone}, but the prompt went to {Prompted}",
+                cid, CallbackPhoneCheck.Mask(callbackPhone), CallbackPhoneCheck.Mask(prompted));
+            await _securityEvents.RecordAsync("Payments", "CallbackPhoneMismatch", "Warning",
+                $"An M-Pesa success callback for prompt {cid} names {CallbackPhoneCheck.Mask(callbackPhone)}, but the prompt was sent to {CallbackPhoneCheck.Mask(prompted)}. The payment was settled from the amount we prompted; check it against the M-Pesa statement.");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Phone check for {CheckoutRequestId} failed", cid);
+        }
+    }
+
     /// <summary>The prompt this call claimed (F4), so the claim can be released if applying it fails.</summary>
     private sealed class CallbackClaim
     {
@@ -472,6 +501,8 @@ public class PaymentService : IPaymentService
         // A callback the app built itself after M-Pesa confirmed the payment (Reconciliation or the automatic check)
         // is expected to arrive after a timeout: it must not raise "possible duplicate" warnings.
         var recordedByUs = ConfirmedPaymentRecorder.IsRecordedByUs(details.ResultDescription);
+        if (details.IsSuccess && !recordedByUs)
+            await CheckCallbackPhoneAsync(checkoutRequestId, checkoutAttempt, details.PhoneNumber);
         var receiptText = string.IsNullOrWhiteSpace(details.MpesaReceiptNumber) ? "to follow" : details.MpesaReceiptNumber;
 
         // A non-Processing status with no ProcessedAt means a timeout (scheduler sweep or client give-up)
