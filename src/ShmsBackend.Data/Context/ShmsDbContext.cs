@@ -340,6 +340,8 @@ public class ShmsDbContext : DbContext
         {
             entity.HasKey(e => e.Id);
             entity.Property(e => e.CheckoutRequestId).IsRequired().HasMaxLength(100);
+            // One attempt per M-Pesa prompt, enforced by the database (F4: a prompt can never be recorded twice).
+            entity.HasIndex(e => e.CheckoutRequestId).IsUnique().HasDatabaseName("UQ_PaymentCheckoutAttempts_CheckoutRequestId");
             entity.Property(e => e.RequestedAmount).HasPrecision(18, 2);
             entity.Property(e => e.ServiceChargeAmount).HasPrecision(18, 2);
             entity.HasOne(e => e.Payment)
@@ -778,7 +780,12 @@ public class ShmsDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.Amount).HasPrecision(18, 2);
             entity.Property(e => e.ServiceChargeAmount).HasPrecision(18, 2);
-            entity.HasIndex(e => e.CheckoutRequestId);
+            // One attempt per M-Pesa prompt, and one M-Pesa receipt per attempt (F4).
+            entity.HasIndex(e => e.CheckoutRequestId).IsUnique();
+            entity.Property(e => e.MpesaReceiptNumber).HasMaxLength(20);
+            entity.HasIndex(e => e.MpesaReceiptNumber).IsUnique()
+                  .HasFilter("[MpesaReceiptNumber] IS NOT NULL AND [MpesaReceiptNumber] <> ''")
+                  .HasDatabaseName("UQ_ComplaintCheckoutAttempts_MpesaReceiptNumber");
             entity.HasOne(e => e.Complaint)
                   .WithMany()
                   .HasForeignKey(e => e.ComplaintId)
@@ -788,6 +795,13 @@ public class ShmsDbContext : DbContext
         modelBuilder.Entity<VacateCheckoutAttempt>(entity =>
         {
             entity.Property(e => e.ServiceChargeAmount).HasPrecision(18, 2);
+            // One attempt per M-Pesa prompt, and one M-Pesa receipt per attempt (F4).
+            entity.Property(e => e.CheckoutRequestId).IsRequired().HasMaxLength(100);
+            entity.HasIndex(e => e.CheckoutRequestId).IsUnique().HasDatabaseName("UQ_VacateCheckoutAttempts_CheckoutRequestId");
+            entity.Property(e => e.MpesaReceiptNumber).HasMaxLength(20);
+            entity.HasIndex(e => e.MpesaReceiptNumber).IsUnique()
+                  .HasFilter("[MpesaReceiptNumber] IS NOT NULL AND [MpesaReceiptNumber] <> ''")
+                  .HasDatabaseName("UQ_VacateCheckoutAttempts_MpesaReceiptNumber");
         });
 
         // ── ComplaintInspection Configuration ────────────────────────────────────

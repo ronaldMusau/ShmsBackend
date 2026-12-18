@@ -1125,7 +1125,8 @@ namespace ShmsBackend.Data.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("MpesaReceiptNumber")
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<string>("PaidBy")
                         .IsRequired()
@@ -1153,9 +1154,15 @@ namespace ShmsBackend.Data.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CheckoutRequestId");
+                    b.HasIndex("CheckoutRequestId")
+                        .IsUnique();
 
                     b.HasIndex("ComplaintId");
+
+                    b.HasIndex("MpesaReceiptNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UQ_ComplaintCheckoutAttempts_MpesaReceiptNumber")
+                        .HasFilter("[MpesaReceiptNumber] IS NOT NULL AND [MpesaReceiptNumber] <> ''");
 
                     b.ToTable("ComplaintCheckoutAttempts");
                 });
@@ -2366,6 +2373,10 @@ namespace ShmsBackend.Data.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("CheckoutRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("UQ_PaymentCheckoutAttempts_CheckoutRequestId");
+
                     b.HasIndex("PaymentId");
 
                     b.ToTable("PaymentCheckoutAttempts");
@@ -2862,7 +2873,8 @@ namespace ShmsBackend.Data.Migrations
 
                     b.Property<string>("CheckoutRequestId")
                         .IsRequired()
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
 
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("datetime2");
@@ -2871,7 +2883,8 @@ namespace ShmsBackend.Data.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.Property<string>("MpesaReceiptNumber")
-                        .HasColumnType("nvarchar(max)");
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
 
                     b.Property<DateTime?>("ProcessedAt")
                         .HasColumnType("datetime2");
@@ -2893,6 +2906,15 @@ namespace ShmsBackend.Data.Migrations
                         .HasColumnType("uniqueidentifier");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("CheckoutRequestId")
+                        .IsUnique()
+                        .HasDatabaseName("UQ_VacateCheckoutAttempts_CheckoutRequestId");
+
+                    b.HasIndex("MpesaReceiptNumber")
+                        .IsUnique()
+                        .HasDatabaseName("UQ_VacateCheckoutAttempts_MpesaReceiptNumber")
+                        .HasFilter("[MpesaReceiptNumber] IS NOT NULL AND [MpesaReceiptNumber] <> ''");
 
                     b.HasIndex("VacateSettlementId");
 

@@ -357,7 +357,83 @@ public class PaymentService : IPaymentService
         }
     }
 
+    /// <summary>The prompt this call claimed (F4), so the claim can be released if applying it fails.</summary>
+    private sealed class CallbackClaim
+    {
+        public string? Table;
+        public string? CheckoutRequestId;
+        public DateTime Stamp;
+    }
+
+    /// <summary>
+    /// Applies a callback. Each prompt is claimed in the database first (one conditional UPDATE on ProcessedAt), so two
+    /// callers applying the same prompt at the same moment (the live callback, the automatic check, reconciliation) can never
+    /// both apply it. If applying fails, the claim is released so the prompt can still be settled.
+    /// </summary>
     public async Task ProcessCallbackAsync(MpesaCallback callback)
+    {
+        var claim = new CallbackClaim();
+        try
+        {
+            await ProcessCallbackCoreAsync(callback, claim);
+        }
+        catch
+        {
+            await ReleaseClaimAsync(claim);
+            throw;
+        }
+    }
+
+    /// <summary>Claims the prompt for this call. False means another caller already claimed (or processed) it.</summary>
+    private async Task<bool> TryClaimAsync(CallbackClaim claim, string table, string cid)
+    {
+        var stamp = DateTime.UtcNow;
+        var n = table switch
+        {
+            "rent" => await _context.PaymentCheckoutAttempts.IgnoreQueryFilters()
+                .Where(a => a.CheckoutRequestId == cid && a.ProcessedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProcessedAt, (DateTime?)stamp)),
+            "complaint" => await _context.ComplaintCheckoutAttempts
+                .Where(a => a.CheckoutRequestId == cid && a.ProcessedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProcessedAt, (DateTime?)stamp)),
+            _ => await _context.VacateCheckoutAttempts
+                .Where(a => a.CheckoutRequestId == cid && a.ProcessedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProcessedAt, (DateTime?)stamp))
+        };
+        if (n == 0) return false;
+        claim.Table = table; claim.CheckoutRequestId = cid; claim.Stamp = stamp;
+        return true;
+    }
+
+    /// <summary>Undoes this call's claim when nothing was applied, so the prompt is not left looking processed. Never throws.</summary>
+    private async Task ReleaseClaimAsync(CallbackClaim claim)
+    {
+        if (claim.CheckoutRequestId == null) return;
+        var cid = claim.CheckoutRequestId; var stamp = claim.Stamp;
+        try
+        {
+            _context.ChangeTracker.Clear();
+            _ = claim.Table switch
+            {
+                "rent" => await _context.PaymentCheckoutAttempts.IgnoreQueryFilters()
+                    .Where(a => a.CheckoutRequestId == cid && a.ProcessedAt == stamp)
+                    .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProcessedAt, (DateTime?)null)),
+                "complaint" => await _context.ComplaintCheckoutAttempts
+                    .Where(a => a.CheckoutRequestId == cid && a.ProcessedAt == stamp)
+                    .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProcessedAt, (DateTime?)null)),
+                _ => await _context.VacateCheckoutAttempts
+                    .Where(a => a.CheckoutRequestId == cid && a.ProcessedAt == stamp)
+                    .ExecuteUpdateAsync(s => s.SetProperty(a => a.ProcessedAt, (DateTime?)null))
+            };
+            claim.CheckoutRequestId = null;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Could not release the claim on prompt {CheckoutRequestId}; reconciliation will flag it", cid);
+        }
+    }
+
+    private async Task ProcessCallbackCoreAsync(MpesaCallback callback, CallbackClaim claim)
     {
         var details = _mpesaService.ExtractPaymentDetails(callback);
         var checkoutRequestId = callback.Body.stkCallback.CheckoutRequestID;
@@ -380,6 +456,17 @@ public class PaymentService : IPaymentService
             }
             _logger.LogWarning("Duplicate callback received for already-processed CheckoutRequestId: {CheckoutRequestId} — ignoring.", checkoutRequestId);
             return;
+        }
+
+        // Claim the rent prompt before touching any money: a second caller arriving at the same moment stops here.
+        if (checkoutAttempt != null)
+        {
+            if (!await TryClaimAsync(claim, "rent", checkoutRequestId))
+            {
+                _logger.LogWarning("Prompt {CheckoutRequestId} is already being applied by another caller — ignoring this one.", checkoutRequestId);
+                return;
+            }
+            checkoutAttempt.ProcessedAt = claim.Stamp; // keep the tracked copy in step with the database
         }
 
         // A callback the app built itself after M-Pesa confirmed the payment (Reconciliation or the automatic check)
@@ -413,7 +500,12 @@ public class PaymentService : IPaymentService
                 }
 
                 var cmp = complaintAttempt.Complaint!;
-                complaintAttempt.ProcessedAt = DateTime.UtcNow;
+                if (!await TryClaimAsync(claim, "complaint", checkoutRequestId))
+                {
+                    _logger.LogWarning("Complaint prompt {CheckoutRequestId} is already being applied by another caller — ignoring this one.", checkoutRequestId);
+                    return;
+                }
+                complaintAttempt.ProcessedAt = claim.Stamp;
                 complaintAttempt.ResultCode = details.ResultCode.ToString();
                 complaintAttempt.ResultDesc = details.ResultDescription;
 
@@ -512,7 +604,12 @@ public class PaymentService : IPaymentService
 
                 var vacateWasTimeoutMarked = vacateAttempt.AttemptStatus == "Failed" || vacateAttempt.AttemptStatus == "Cancelled";
 
-                vacateAttempt.ProcessedAt = DateTime.UtcNow;
+                if (!await TryClaimAsync(claim, "vacate", checkoutRequestId))
+                {
+                    _logger.LogWarning("Vacate prompt {CheckoutRequestId} is already being applied by another caller — ignoring this one.", checkoutRequestId);
+                    return;
+                }
+                vacateAttempt.ProcessedAt = claim.Stamp;
                 vacateAttempt.ResultCode = details.ResultCode.ToString();
                 vacateAttempt.ResultDesc = details.ResultDescription;
 
@@ -664,6 +761,7 @@ public class PaymentService : IPaymentService
         if (payment == null)
         {
             _logger.LogWarning("Payment not found for CheckoutRequestId: {CheckoutRequestId}", checkoutRequestId);
+            await ReleaseClaimAsync(claim); // nothing was applied
             return;
         }
 
