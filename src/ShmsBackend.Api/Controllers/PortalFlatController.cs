@@ -545,6 +545,18 @@ public class PortalFlatController : ControllerBase
                             }
                             await _context.SaveChangesAsync();
 
+                            // Months from the effective month that are not paid in full yet (including months already
+                            // created by paying ahead) are billed at the new rent now, not left at the old one.
+                            foreach (var groupHouse in housesInGroup)
+                            {
+                                var (_, overpaid) = await ShmsBackend.Api.Services.Payment.RentChangeBilling.RebillHouseAsync(
+                                    _context, groupHouse.Id, change.ProposedEffectiveYear!.Value, change.ProposedEffectiveMonth!.Value);
+                                foreach (var row in overpaid)
+                                    _logger.LogError("Rent change on house {HouseId}: payment {PaymentId} for {Month}/{Year} already has KES {Paid:N2} paid, more than the new rent; left at its old amount. Needs review.",
+                                        groupHouse.Id, row.Id, row.Month, row.Year, row.AmountPaid);
+                            }
+                            await _context.SaveChangesAsync();
+
                             foreach (var groupHouse in housesInGroup)
                             {
                                 try

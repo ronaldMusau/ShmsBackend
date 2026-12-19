@@ -360,6 +360,18 @@ public class FlatController : ControllerBase
         var flat = house.Flat!;
 
         _context.PendingRentChanges.Remove(change);
+
+        // Months from the effective month that were billed at the new rent go back to the current rent, unless
+        // payments already on a month exceed the current rent: then cancelling would leave money on that month
+        // beyond what it owes, so the cancel is refused and nothing is saved.
+        var (_, overpaid) = await ShmsBackend.Api.Services.Payment.RentChangeBilling.RebillHouseAsync(
+            _context, house.Id, change.EffectiveYear, change.EffectiveMonth);
+        if (overpaid.Count > 0)
+        {
+            var months = string.Join(", ", overpaid.OrderBy(p => p.Year).ThenBy(p => p.Month)
+                .Select(p => new DateTime(p.Year, p.Month, 1).ToString("MMM yyyy")));
+            return BadRequest(new { success = false, message = $"House {house.HouseNumber} has already paid more than KES {house.RentFee:N2} towards {months} at the new rent, so this change can no longer be cancelled here." });
+        }
         await _context.SaveChangesAsync();
 
         try

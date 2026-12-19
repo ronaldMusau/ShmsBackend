@@ -1345,6 +1345,19 @@ public class PaymentService : IPaymentService
         if (duePriceChanges.Any())
             await _context.SaveChangesAsync();
 
+        // Bring months already billed into line with every rent change: unpaid months from a change's effective month
+        // get its rent (months paid in full stay as paid). Catches rows created at the old rent before a change was
+        // scheduled or applied. Safe to repeat.
+        var (rebilled, overpaidRows) = await RentChangeBilling.RebillAllAsync(_context);
+        foreach (var row in overpaidRows)
+            _logger.LogError("Rent change: payment {PaymentId} (house {HouseId}, {Month}/{Year}) already has KES {Paid:N2} paid, more than the new rent; left at its old amount. Needs review.",
+                row.Id, row.HouseId, row.Month, row.Year, row.AmountPaid);
+        if (rebilled > 0)
+        {
+            await _context.SaveChangesAsync();
+            _logger.LogInformation("Rent change: {Count} unpaid month(s) re-billed at the current scheduled rent", rebilled);
+        }
+
         var tenants = await _context.Tenants
             .Include(t => t.House)
             .ThenInclude(h => h!.Flat)
