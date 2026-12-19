@@ -6,6 +6,8 @@ public class RedeemPointsResult
     public string? Message { get; set; }
     public string? RedemptionReference { get; set; }
     public decimal? KesAmount { get; set; }
+    /// <summary>Points actually taken: only those worth whole cents (can be fewer than asked).</summary>
+    public decimal? PointsUsed { get; set; }
     public List<(int month, int year, decimal applied)>? Itemized { get; set; }
 }
 

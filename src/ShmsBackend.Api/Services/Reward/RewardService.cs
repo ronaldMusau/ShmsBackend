@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using ShmsBackend.Api.Helpers;
 using ShmsBackend.Api.Services.Email;
 using ShmsBackend.Api.Services.Notifications;
 using ShmsBackend.Api.Services.Payment;
@@ -41,7 +42,8 @@ public class RewardService : IRewardService
         if (settings == null || !settings.IsGlobalEnabled) return null;
 
         var rate = isInitialPayment ? settings.InitialPaymentEarnRate : settings.RegularPaymentEarnRate;
-        var points = amountReceived * rate;
+        // Points keep 4 decimals (the column's size), cut here so the balance and the history row get the same figure.
+        var points = decimal.Round(amountReceived * rate, 4, MidpointRounding.ToZero);
         if (points <= 0) return null;
 
         var tenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId);
@@ -53,8 +55,7 @@ public class RewardService : IRewardService
         await _context.Tenants.Where(t => t.Id == tenantId)
             .ExecuteUpdateAsync(s => s.SetProperty(t => t.PointsBalance, t => t.PointsBalance + points));
         var balanceAfter = await _context.Tenants.Where(t => t.Id == tenantId).Select(t => t.PointsBalance).FirstAsync();
-        _context.Entry(tenant).Property(t => t.PointsBalance).CurrentValue = balanceAfter;
-        _context.Entry(tenant).Property(t => t.PointsBalance).OriginalValue = balanceAfter;
+        SyncPointsBalance(tenant, balanceAfter);
 
         _context.RewardTransactions.Add(new RewardTransaction
         {
@@ -109,9 +110,15 @@ public class RewardService : IRewardService
         if (pointsToRedeem <= 0 || pointsToRedeem > tenant.PointsBalance)
             return new RedeemPointsResult { Success = false, Message = "Insufficient points." };
 
-        var kesAmount = pointsToRedeem * settings.RedemptionRate;
+        // Money moves in whole cents only: the KES is rounded down to the cent and only the points worth exactly that
+        // are taken (the rest stay). Without this, half a cent of points was saved as a whole cent paid.
+        var (kesAmount, pointsUsed) = RedemptionMath.Convert(pointsToRedeem, settings.RedemptionRate);
         if (kesAmount <= 0)
-            return new RedeemPointsResult { Success = false, Message = "Insufficient points." };
+            return new RedeemPointsResult
+            {
+                Success = false,
+                Message = $"You need at least {RedemptionMath.MinimumPoints(settings.RedemptionRate):0.####} points to redeem (they are worth KES 0.01)."
+            };
 
         // Same cap as cash payments: with an approved vacate, redeem at most what's still owed through the
         // vacate month, so points never fill months after it.
@@ -134,17 +141,15 @@ public class RewardService : IRewardService
         // rent in the same transaction: if anything fails, the points come back and no rent is marked paid.
         await using var tx = await _context.Database.BeginTransactionAsync();
         var taken = await _context.Tenants
-            .Where(t => t.Id == tenantId && t.PointsBalance >= pointsToRedeem)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.PointsBalance, t => t.PointsBalance - pointsToRedeem));
+            .Where(t => t.Id == tenantId && t.PointsBalance >= pointsUsed)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.PointsBalance, t => t.PointsBalance - pointsUsed));
         if (taken == 0)
         {
             await tx.RollbackAsync();
             return new RedeemPointsResult { Success = false, Message = "Insufficient points." };
         }
         var balanceAfter = await _context.Tenants.Where(t => t.Id == tenantId).Select(t => t.PointsBalance).FirstAsync();
-        // The tracked copy must not write its old balance back over the one just taken.
-        _context.Entry(tenant).Property(t => t.PointsBalance).CurrentValue = balanceAfter;
-        _context.Entry(tenant).Property(t => t.PointsBalance).OriginalValue = balanceAfter;
+        SyncPointsBalance(tenant, balanceAfter);
 
         var itemized = await _distributionService.DistributePaymentAsync(
             tenantId, tenant.House.Id, kesAmount, tenant.TenancyCycle,
@@ -161,13 +166,14 @@ public class RewardService : IRewardService
                 .FirstOrDefaultAsync();
         }
 
+        var ledgerId = Guid.NewGuid();
         _context.RewardTransactions.Add(new RewardTransaction
         {
-            Id = Guid.NewGuid(),
+            Id = ledgerId,
             TenantId = tenantId,
             TransactionType = "Redeemed",
             Source = "Redemption",
-            Points = pointsToRedeem,
+            Points = pointsUsed,
             AmountPaidOrRedeemed = kesAmount,
             BalanceAfter = balanceAfter,
             TenancyCycle = tenant.TenancyCycle,
@@ -181,9 +187,10 @@ public class RewardService : IRewardService
 
         try
         {
-            await _emailService.SendPointsRedeemedEmailAsync(tenant.Email, tenant.FirstName, pointsToRedeem, kesAmount, redemptionReference, tenant.PointsBalance, tenant.Id.ToString(), true);
+            await _emailService.SendPointsRedeemedEmailAsync(tenant.Email, tenant.FirstName, pointsUsed, kesAmount, redemptionReference, balanceAfter, tenant.Id.ToString(), true);
+            // The notice points at the history row (an id); the reference is in the words.
             await _notificationService.SendForcedToUserAsync(tenant.Id.ToString(),
-                $"You redeemed {pointsToRedeem} points for KES {kesAmount:N2}. Reference: {redemptionReference}.", "rewards", "PointsRedeemed", redemptionReference);
+                $"You redeemed {pointsUsed:0.####} points for KES {kesAmount:N2}. Reference: {redemptionReference}.", "rewards", "PointsRedeemed", ledgerId.ToString());
         }
         catch (Exception ex)
         {
@@ -196,8 +203,21 @@ public class RewardService : IRewardService
             Message = "Points redeemed successfully.",
             RedemptionReference = redemptionReference,
             KesAmount = kesAmount,
+            PointsUsed = pointsUsed,
             Itemized = itemized
         };
+    }
+
+    /// <summary>
+    /// After the balance was changed in the database, make the tracked copy match it and NOT count as changed, so saving
+    /// later never writes a figure read earlier back over the balance.
+    /// </summary>
+    private void SyncPointsBalance(Tenant tenant, decimal balanceAfter)
+    {
+        var prop = _context.Entry(tenant).Property(t => t.PointsBalance);
+        prop.CurrentValue = balanceAfter;
+        prop.OriginalValue = balanceAfter;
+        prop.IsModified = false;
     }
 
     private async Task<string> GenerateRedemptionReferenceAsync()

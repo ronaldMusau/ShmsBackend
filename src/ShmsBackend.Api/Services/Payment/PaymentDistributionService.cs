@@ -54,6 +54,11 @@ public class PaymentDistributionService : IPaymentDistributionService
         string? receiptNumber = null, string? checkoutRequestId = null, Guid? excludePaymentId = null,
         string? redemptionReference = null)
     {
+        // Money is kept to the cent. A finer amount would be rounded separately in each column (paid one way, balance
+        // the other), so paid + balance would stop equalling the amount. Refuse it rather than store it wrong.
+        if (!ShmsBackend.Api.Helpers.RedemptionMath.IsWholeCents(excessAmount))
+            throw new ArgumentException($"Payment amount {excessAmount} is not in whole cents.", nameof(excessAmount));
+
         var remaining = excessAmount;
         var itemized = new List<(int month, int year, decimal applied)>();
         var currentDate = DateTime.UtcNow;

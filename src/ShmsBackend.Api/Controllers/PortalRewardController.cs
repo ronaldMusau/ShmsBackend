@@ -93,6 +93,7 @@ public class PortalRewardController : ControllerBase
             result.Message,
             result.RedemptionReference,
             result.KesAmount,
+            result.PointsUsed,
             itemized = result.Itemized?.Select(i => new { month = i.month, year = i.year, applied = i.applied })
         };
 

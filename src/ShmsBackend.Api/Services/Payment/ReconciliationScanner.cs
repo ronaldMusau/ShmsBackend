@@ -12,7 +12,9 @@ namespace ShmsBackend.Api.Services.Payment;
 /// </summary>
 public class ReconciliationScanner
 {
-    private const decimal Tolerance = 0.01m;
+    // Money is stored to the cent, so any real gap is at least 0.01. Half a cent catches a one-cent gap (0.01 > 0.01 was
+    // false, so a one-cent mismatch used to pass unseen) while ignoring nothing real.
+    private const decimal Tolerance = 0.005m;
     private static readonly TimeSpan StuckAfter = TimeSpan.FromMinutes(10);
     private static readonly TimeSpan LookupWindow = TimeSpan.FromDays(3);
 
