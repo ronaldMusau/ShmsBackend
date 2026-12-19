@@ -47,7 +47,14 @@ public class RewardService : IRewardService
         var tenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId);
         if (tenant == null) return null;
 
-        tenant.PointsBalance += points;
+        // Add in the database (not to a copy in memory that is saved whole later), so a redemption happening at the
+        // same moment is never overwritten. In a transaction with the history row unless the caller already has one.
+        await using var ownTx = _context.Database.CurrentTransaction == null ? await _context.Database.BeginTransactionAsync() : null;
+        await _context.Tenants.Where(t => t.Id == tenantId)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.PointsBalance, t => t.PointsBalance + points));
+        var balanceAfter = await _context.Tenants.Where(t => t.Id == tenantId).Select(t => t.PointsBalance).FirstAsync();
+        _context.Entry(tenant).Property(t => t.PointsBalance).CurrentValue = balanceAfter;
+        _context.Entry(tenant).Property(t => t.PointsBalance).OriginalValue = balanceAfter;
 
         _context.RewardTransactions.Add(new RewardTransaction
         {
@@ -57,13 +64,14 @@ public class RewardService : IRewardService
             Source = isInitialPayment ? "InitialPayment" : "RegularPayment",
             Points = points,
             AmountPaidOrRedeemed = amountReceived,
-            BalanceAfter = tenant.PointsBalance,
+            BalanceAfter = balanceAfter,
             TenancyCycle = tenant.TenancyCycle,
             RelatedPaymentId = relatedPaymentId,
             CreatedAt = DateTime.UtcNow
         });
 
         await _context.SaveChangesAsync();
+        if (ownTx != null) await ownTx.CommitAsync();
 
         // The points-earned EMAIL is no longer sent from here — the caller (PaymentService.ProcessCallbackAsync)
         // folds it into the combined payment-confirmation email instead. The in-app notification stays here.
@@ -82,6 +90,10 @@ public class RewardService : IRewardService
 
     public async Task<RedeemPointsResult> RedeemPointsAsync(Guid tenantId, decimal pointsToRedeem)
     {
+        // One redemption at a time per tenant (the same lock payment start-up uses). Without it, two taps at the same
+        // moment both passed the balance check, both paid rent, and the balance went down only once.
+        using var tenantLock = await ShmsBackend.Api.Helpers.TenantPaymentLock.AcquireAsync(tenantId);
+
         var tenant = await _context.Tenants
             .Include(t => t.House)
                 .ThenInclude(h => h!.Flat)
@@ -118,11 +130,25 @@ public class RewardService : IRewardService
 
         var redemptionReference = await GenerateRedemptionReferenceAsync();
 
+        // Take the points in the database first, only if they are still there (safe even across servers), and pay
+        // rent in the same transaction: if anything fails, the points come back and no rent is marked paid.
+        await using var tx = await _context.Database.BeginTransactionAsync();
+        var taken = await _context.Tenants
+            .Where(t => t.Id == tenantId && t.PointsBalance >= pointsToRedeem)
+            .ExecuteUpdateAsync(s => s.SetProperty(t => t.PointsBalance, t => t.PointsBalance - pointsToRedeem));
+        if (taken == 0)
+        {
+            await tx.RollbackAsync();
+            return new RedeemPointsResult { Success = false, Message = "Insufficient points." };
+        }
+        var balanceAfter = await _context.Tenants.Where(t => t.Id == tenantId).Select(t => t.PointsBalance).FirstAsync();
+        // The tracked copy must not write its old balance back over the one just taken.
+        _context.Entry(tenant).Property(t => t.PointsBalance).CurrentValue = balanceAfter;
+        _context.Entry(tenant).Property(t => t.PointsBalance).OriginalValue = balanceAfter;
+
         var itemized = await _distributionService.DistributePaymentAsync(
             tenantId, tenant.House.Id, kesAmount, tenant.TenancyCycle,
             redemptionReference: redemptionReference);
-
-        tenant.PointsBalance -= pointsToRedeem;
 
         Guid? relatedPaymentId = null;
         if (itemized.Count > 0)
@@ -143,7 +169,7 @@ public class RewardService : IRewardService
             Source = "Redemption",
             Points = pointsToRedeem,
             AmountPaidOrRedeemed = kesAmount,
-            BalanceAfter = tenant.PointsBalance,
+            BalanceAfter = balanceAfter,
             TenancyCycle = tenant.TenancyCycle,
             RelatedPaymentId = relatedPaymentId,
             RedemptionReference = redemptionReference,
@@ -151,6 +177,7 @@ public class RewardService : IRewardService
         });
 
         await _context.SaveChangesAsync();
+        await tx.CommitAsync();
 
         try
         {
