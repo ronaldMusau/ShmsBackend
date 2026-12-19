@@ -304,6 +304,7 @@ public class FlatService
             flat.RewardEnabled,
             flat.ManagementFeePercentage,
             flat.LandlordId,
+            LandlordName = flat.Landlord == null ? null : $"{flat.Landlord.FirstName} {flat.Landlord.LastName}".Trim(),
             Landlord = flat.Landlord == null ? null : new
             {
                 flat.Landlord.Id,
@@ -312,6 +313,10 @@ public class FlatService
                 flat.Landlord.Email,
                 flat.Landlord.PhoneNumber
             },
+            // The flat's current agent, so Edit Flat shows who is assigned (it showed an empty box before).
+            AgentId = flat.AgentFlats.Select(af => (Guid?)af.AgentId).FirstOrDefault(),
+            AgentName = flat.AgentFlats.Where(af => af.Agent != null)
+                .Select(af => $"{af.Agent!.FirstName} {af.Agent.LastName}".Trim()).FirstOrDefault(),
             Houses = flat.Houses.Select(h => new
             {
                 h.Id,

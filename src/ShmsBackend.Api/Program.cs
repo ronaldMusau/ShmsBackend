@@ -536,6 +536,8 @@ builder.Services.AddSwaggerGen(c =>
 });
 
 var app = builder.Build();
+// Complaint emails go out in the background (their own scope), so a tenant's tap never waits on the mail server.
+ShmsBackend.Api.Helpers.ComplaintMail.UseBackground(app.Services.GetRequiredService<IServiceScopeFactory>());
 
 // Configure the HTTP request pipeline
 if (app.Environment.IsDevelopment())

@@ -1,14 +1,52 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using ShmsBackend.Api.Services.Email;
 using ShmsBackend.Data.Context;
 
 namespace ShmsBackend.Api.Helpers;
 
-/// <summary>Small helpers for complaint lifecycle emails (best-effort — never throw).</summary>
+/// <summary>
+/// Small helpers for complaint lifecycle emails (best-effort — never throw).
+/// Once <see cref="UseBackground"/> has been called (at start-up), the mail is sent after the request has answered,
+/// in a scope of its own: sending to every staff member one by one used to hold a tenant's tap for about 10 seconds.
+/// The recipients are read when the mail is sent; nothing here ever touches money or the complaint itself.
+/// </summary>
 public static class ComplaintMail
 {
-    public static async Task ToManagementAsync(ShmsDbContext ctx, IEmailService email, ILogger logger, string ticket, string subject, string message)
+    private static IServiceScopeFactory? _scopes;
+
+    public static void UseBackground(IServiceScopeFactory scopes) => _scopes = scopes;
+
+    public static Task ToManagementAsync(ShmsDbContext ctx, IEmailService email, ILogger logger, string ticket, string subject, string message)
+        => Run(ctx, email, logger, (c, e, l) => SendToManagement(c, e, l, ticket, subject, message));
+
+    public static Task ToTenantAsync(ShmsDbContext ctx, IEmailService email, ILogger logger, Guid tenantId, string ticket, string subject, string message)
+        => Run(ctx, email, logger, (c, e, l) => SendToTenant(c, e, l, tenantId, ticket, subject, message));
+
+    public static Task ToAgentAsync(ShmsDbContext ctx, IEmailService email, ILogger logger, Guid agentId, string ticket, string subject, string message)
+        => Run(ctx, email, logger, (c, e, l) => SendToAgent(c, e, l, agentId, ticket, subject, message));
+
+    /// <summary>In the background when start-up set it up; otherwise (tests, tools) inline as before.</summary>
+    private static Task Run(ShmsDbContext ctx, IEmailService email, ILogger logger, Func<ShmsDbContext, IEmailService, ILogger, Task> send)
+    {
+        var scopes = _scopes;
+        if (scopes == null) return send(ctx, email, logger);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                using var scope = scopes.CreateScope();
+                var c = scope.ServiceProvider.GetRequiredService<ShmsDbContext>();
+                var e = scope.ServiceProvider.GetRequiredService<IEmailService>();
+                await send(c, e, logger);
+            }
+            catch (Exception ex) { logger.LogError(ex, "Background complaint email failed"); }
+        });
+        return Task.CompletedTask;
+    }
+
+    private static async Task SendToManagement(ShmsDbContext ctx, IEmailService email, ILogger logger, string ticket, string subject, string message)
     {
         try
         {
@@ -25,7 +63,7 @@ public static class ComplaintMail
         catch (Exception ex) { logger.LogError(ex, "Failed to load management recipients for complaint email"); }
     }
 
-    public static async Task ToTenantAsync(ShmsDbContext ctx, IEmailService email, ILogger logger, Guid tenantId, string ticket, string subject, string message)
+    private static async Task SendToTenant(ShmsDbContext ctx, IEmailService email, ILogger logger, Guid tenantId, string ticket, string subject, string message)
     {
         try
         {
@@ -35,7 +73,7 @@ public static class ComplaintMail
         catch (Exception ex) { logger.LogError(ex, "Failed to send complaint update email to tenant"); }
     }
 
-    public static async Task ToAgentAsync(ShmsDbContext ctx, IEmailService email, ILogger logger, Guid agentId, string ticket, string subject, string message)
+    private static async Task SendToAgent(ShmsDbContext ctx, IEmailService email, ILogger logger, Guid agentId, string ticket, string subject, string message)
     {
         try
         {

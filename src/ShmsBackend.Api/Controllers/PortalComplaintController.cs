@@ -194,6 +194,13 @@ public class PortalComplaintController : ControllerBase
             .GroupBy(m => m.ComplaintId)
             .Select(g => new { ComplaintId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(g => g.ComplaintId, g => g.Count);
+        // The latest message on each ticket, for the app's Messages list (one row per conversation, newest first).
+        var lastMessages = (await _context.ComplaintMessages.AsNoTracking()
+                .Where(m => complaintIds.Contains(m.ComplaintId))
+                .Select(m => new { m.ComplaintId, m.SenderRole, m.Message, m.CreatedAt })
+                .ToListAsync())
+            .GroupBy(m => m.ComplaintId)
+            .ToDictionary(g => g.Key, g => new { Count = g.Count(), Last = g.OrderByDescending(m => m.CreatedAt).First() });
 
         var result = complaints.Select(c => new
         {
@@ -225,7 +232,11 @@ public class PortalComplaintController : ControllerBase
                 a.FileSizeBytes,
                 a.UploadedAt
             }),
-            unreadMessageCount = unreadCounts.GetValueOrDefault(c.Id, 0)
+            unreadMessageCount = unreadCounts.GetValueOrDefault(c.Id, 0),
+            messageCount = lastMessages.TryGetValue(c.Id, out var lm) ? lm.Count : 0,
+            lastMessageAt = lm?.Last.CreatedAt,
+            lastMessageFrom = lm?.Last.SenderRole,
+            lastMessage = lm == null ? null : (lm.Last.Message.Length > 120 ? lm.Last.Message[..120] + "…" : lm.Last.Message)
         }).ToList();
 
         return Ok(new { success = true, complaints = result });

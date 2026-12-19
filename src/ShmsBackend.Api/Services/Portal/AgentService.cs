@@ -57,8 +57,8 @@ public class AgentService : IAgentService
         var deleted = await _unitOfWork.Agents.GetDeletedByEmailAsync(dto.Email);
         if (deleted != null)
         {
-            deleted.FirstName = dto.FirstName;
-            deleted.LastName = dto.LastName;
+            deleted.FirstName = dto.FirstName.Trim();
+            deleted.LastName = dto.LastName.Trim();
             deleted.PhoneNumber = dto.PhoneNumber;
             deleted.NationalId = dto.NationalId;
             deleted.DateOfBirth = dto.DateOfBirth;
@@ -120,8 +120,8 @@ public class AgentService : IAgentService
             Id = Guid.NewGuid(),
             Email = dto.Email.ToLower().Trim(),
             PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password, 12),
-            FirstName = dto.FirstName,
-            LastName = dto.LastName,
+            FirstName = dto.FirstName.Trim(),
+            LastName = dto.LastName.Trim(),
             PhoneNumber = dto.PhoneNumber,
             NationalId = dto.NationalId,
             DateOfBirth = dto.DateOfBirth,
@@ -228,8 +228,8 @@ public class AgentService : IAgentService
             agent.Email = dto.Email.ToLower().Trim();
         }
 
-        if (!string.IsNullOrEmpty(dto.FirstName)) agent.FirstName = dto.FirstName;
-        if (!string.IsNullOrEmpty(dto.LastName)) agent.LastName = dto.LastName;
+        if (!string.IsNullOrEmpty(dto.FirstName)) agent.FirstName = dto.FirstName.Trim();
+        if (!string.IsNullOrEmpty(dto.LastName)) agent.LastName = dto.LastName.Trim();
         if (!string.IsNullOrEmpty(dto.PhoneNumber)) agent.PhoneNumber = dto.PhoneNumber;
         if (dto.IsActive.HasValue) agent.IsActive = dto.IsActive.Value;
         if (!string.IsNullOrEmpty(dto.NationalId)) agent.NationalId = dto.NationalId;
