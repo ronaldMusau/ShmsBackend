@@ -182,6 +182,13 @@ public class PortalComplaintController : ControllerBase
             .Take(Math.Clamp(limit, 1, 2000)).ToListAsync();
 
         var complaintIds = complaints.Select(c => c.Id).ToList();
+        // The visits on each ticket (number and the tenant's verdict only), so a list can tell a repair is waiting for the tenant.
+        var attemptsByComplaint = (await _context.ComplaintWorkAttempts.AsNoTracking()
+                .Where(w => complaintIds.Contains(w.ComplaintId))
+                .Select(w => new { w.ComplaintId, w.AttemptNumber, w.TenantVerdict })
+                .ToListAsync())
+            .GroupBy(w => w.ComplaintId)
+            .ToDictionary(g => g.Key, g => g.OrderBy(w => w.AttemptNumber).Select(w => new { attemptNumber = w.AttemptNumber, tenantVerdict = w.TenantVerdict }).ToList());
         var unreadCounts = await _context.ComplaintMessages
             .Where(m => complaintIds.Contains(m.ComplaintId) && m.SenderRole == "Management" && !m.IsReadByTenant)
             .GroupBy(m => m.ComplaintId)
@@ -198,6 +205,13 @@ public class PortalComplaintController : ControllerBase
             status = c.Status,
             isBillable = c.IsBillable,
             billableTarget = c.BillableTarget,
+            // The status the tenant sees (Submitted, Your decision needed, Payment due, Awaiting fix...) is worked out from
+            // these, the same as on the ticket itself; without them a reviewed or paid ticket showed the wrong status.
+            billableAmount = c.BillableAmount,
+            reviewedAt = c.ReviewedAt,
+            tenantChargeDecision = c.TenantChargeDecision,
+            tenantChargePaidAt = c.TenantChargePaidAt,
+            workAttempts = attemptsByComplaint.GetValueOrDefault(c.Id),
             createdAt = c.CreatedAt,
             escalatedAt = c.EscalatedAt,
             closedAt = c.ClosedAt,

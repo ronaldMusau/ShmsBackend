@@ -372,10 +372,13 @@ public class FlatService
         if (dto.County != null) flat.County = dto.County;
         if (dto.Constituency != null) flat.Constituency = dto.Constituency;
         if (dto.Ward != null) flat.Ward = dto.Ward;
-        flat.RentDueDay = dto.RentDueDay;
-        flat.BillableGracePeriodMonths = dto.BillableGracePeriodMonths;
-        flat.VacateNoticeDeadlineDay = dto.VacateNoticeDeadlineDay;
-        flat.SitDeposit = dto.SitDeposit;
+        var settingsProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.Problem(dto.RentDueDay, dto.BillableGracePeriodMonths, dto.VacateNoticeDeadlineDay);
+        if (settingsProblem != null) throw new InvalidOperationException(settingsProblem);
+        // Only what was sent changes; a missing value never resets a setting to 0 or false.
+        if (dto.RentDueDay.HasValue) flat.RentDueDay = dto.RentDueDay.Value;
+        if (dto.BillableGracePeriodMonths.HasValue) flat.BillableGracePeriodMonths = dto.BillableGracePeriodMonths.Value;
+        if (dto.VacateNoticeDeadlineDay.HasValue) flat.VacateNoticeDeadlineDay = dto.VacateNoticeDeadlineDay.Value;
+        if (dto.SitDeposit.HasValue) flat.SitDeposit = dto.SitDeposit.Value;
         if (dto.RewardEnabled.HasValue) flat.RewardEnabled = dto.RewardEnabled.Value;
         if (dto.ManagementFeePercentage.HasValue) flat.ManagementFeePercentage = dto.ManagementFeePercentage.Value;
 

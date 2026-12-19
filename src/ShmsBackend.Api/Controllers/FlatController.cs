@@ -227,6 +227,10 @@ public class FlatController : ControllerBase
         if (string.IsNullOrWhiteSpace(dto.SubmissionNotes))
             return BadRequest(new { success = false, message = "A reason for this edit is required." });
 
+        var settingsProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.Problem(dto.RentDueDay, dto.BillableGracePeriodMonths, dto.VacateNoticeDeadlineDay);
+        if (settingsProblem != null)
+            return BadRequest(new { success = false, message = settingsProblem });
+
         var firstStep = await _context.ApprovalSequenceSteps
             .Where(s => s.Module == "FlatEdit")
             .OrderBy(s => s.StepOrder)
@@ -425,9 +429,11 @@ public class FlatController : ControllerBase
         {
             if (string.IsNullOrWhiteSpace(dto.Notes)) return BadRequest(new { success = false, message = "Rejection notes are required." });
 
-            request.Status = "Pending";
-            request.CurrentApprovalStepOrder = steps.First().StepOrder;
-            request.ApprovalAttemptNumber += 1;
+            // A rejection ends the request, as a landlord's rejection does. It used to go back to the first step as
+            // Pending, so it reappeared in the same queue, could still be approved, and blocked a corrected edit
+            // (only one pending edit per flat). The requester now submits a corrected edit instead.
+            request.Status = "Rejected";
+            request.CurrentApprovalStepOrder = null;
             request.RejectionReason = dto.Notes;
             request.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
@@ -435,12 +441,12 @@ public class FlatController : ControllerBase
             var requester = await _context.PortalUsers.FirstOrDefaultAsync(u => u.Id == request.RequestedByUserId);
             if (requester != null)
             {
-                try { await _notificationService.SendToUserAsync(requester.Id.ToString(), $"Your flat edit for \"{request.Flat!.FlatName}\" was rejected and needs revision.", "property", "FlatEdit", request.FlatId.ToString()); }
+                try { await _notificationService.SendToUserAsync(requester.Id.ToString(), $"Your flat edit for \"{request.Flat!.FlatName}\" was rejected. Submit a corrected edit if it is still needed.", "property", "FlatEdit", request.FlatId.ToString()); }
                 catch (Exception ex) { _logger.LogError(ex, "Failed to notify requester of flat edit rejection"); }
                 try { await _emailService.SendApprovalRejectedEmailAsync(requester.Email, requester.FirstName, $"FLAT-{request.Flat!.FlatName}", dto.Notes!, requester.Id.ToString(), true); }
                 catch (Exception ex) { _logger.LogError(ex, "Failed to send flat edit rejection email"); }
             }
-            return Ok(new { success = true, message = "Rejected. Sent back to the requester for revision." });
+            return Ok(new { success = true, message = "Rejected. The edit is closed; the requester can submit a corrected one." });
         }
 
         var nextStep = steps.FirstOrDefault(s => s.StepOrder > currentStep.StepOrder);
@@ -562,6 +568,8 @@ public class FlatController : ControllerBase
             CurrentManagementFeePercentage = r.Flat.ManagementFeePercentage,
             CurrentGoogleMapsLink = r.Flat.GoogleMapsLink,
             CurrentAgentName = currentAgentByFlat.GetValueOrDefault(r.FlatId),
+            // The approval screen shows an agent change only when the proposed agent's id is present.
+            r.ProposedAgentId,
             ProposedAgentName = r.ProposedAgentId.HasValue ? proposedAgents.GetValueOrDefault(r.ProposedAgentId.Value) : null,
             r.ClearAgent,
             r.SubmissionNotes,

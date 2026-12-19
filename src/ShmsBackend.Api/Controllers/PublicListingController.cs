@@ -95,6 +95,14 @@ public class PublicListingController : ControllerBase
         return $"Anonymous {AnonymousCreatures[creatureIndex]} {number}";
     }
 
+    /// <summary>
+    /// Signed-in people whose likes, ratings, comments and bookmarks are kept on their own account: explorers, and tenants
+    /// browsing other houses in the app (Ronald, 18 Dec 2026). The ids are stored in the ExplorerId columns, which hold any
+    /// portal user's id. Landlords and agents stay anonymous here so they cannot rate their own listings.
+    /// </summary>
+    private const string MemberRoles = "Explorer,Tenant";
+    private bool IsMember() => User.Identity?.IsAuthenticated == true && (User.IsInRole("Explorer") || User.IsInRole("Tenant"));
+
     private static string GetAnonymousDisplayName(string deviceId, Guid houseId)
     {
         var combined = $"{deviceId}-{houseId}";
@@ -493,7 +501,7 @@ public class PublicListingController : ControllerBase
 
     // GET /api/public/listings/my-interactions
     [HttpGet("my-interactions")]
-    [Authorize(Roles = "Explorer")]
+    [Authorize(Roles = MemberRoles)]
     public async Task<IActionResult> GetMyInteractions(
         [FromQuery] string? county,
         [FromQuery] string? constituency,
@@ -676,7 +684,7 @@ public class PublicListingController : ControllerBase
 
     // GET /api/public/listings/my-bookmarks
     [HttpGet("my-bookmarks")]
-    [Authorize(Roles = "Explorer")]
+    [Authorize(Roles = MemberRoles)]
     public async Task<IActionResult> GetMyBookmarks(
         [FromQuery] string? county,
         [FromQuery] string? constituency,
@@ -874,7 +882,7 @@ public class PublicListingController : ControllerBase
         bool? myLike = null;
         int? myRating = null;
         bool myBookmark = false;
-        if (User.Identity?.IsAuthenticated == true && User.IsInRole("Explorer"))
+        if (IsMember())
         {
             var idStr = User.FindFirstValue(ClaimTypes.NameIdentifier);
             if (Guid.TryParse(idStr, out var eid))
@@ -985,7 +993,7 @@ public class PublicListingController : ControllerBase
             .AnyAsync(h => h.Id == id && h.OccupancyStatus == OccupancyStatus.Vacant && !h.IsListingHidden);
         if (!exists) return NotFound(new { success = false, message = "Listing not found." });
 
-        var idStr = User.Identity?.IsAuthenticated == true && User.IsInRole("Explorer")
+        var idStr = IsMember()
             ? User.FindFirstValue(ClaimTypes.NameIdentifier)
             : null;
         Guid? explorerId = Guid.TryParse(idStr, out var eid) ? eid : null;
@@ -1068,7 +1076,7 @@ public class PublicListingController : ControllerBase
             .AnyAsync(h => h.Id == id && h.OccupancyStatus == OccupancyStatus.Vacant && !h.IsListingHidden);
         if (!exists) return NotFound(new { success = false, message = "Listing not found." });
 
-        var idStr = User.Identity?.IsAuthenticated == true && User.IsInRole("Explorer")
+        var idStr = IsMember()
             ? User.FindFirstValue(ClaimTypes.NameIdentifier)
             : null;
         Guid? explorerId = Guid.TryParse(idStr, out var eid) ? eid : null;
@@ -1112,7 +1120,7 @@ public class PublicListingController : ControllerBase
 
     // POST /api/public/listings/{id}/bookmark
     [HttpPost("{id:guid}/bookmark")]
-    [Authorize(Roles = "Explorer")]
+    [Authorize(Roles = MemberRoles)]
     public async Task<IActionResult> Bookmark(Guid id)
     {
         var explorerId = Guid.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!);
@@ -1142,7 +1150,7 @@ public class PublicListingController : ControllerBase
 
     // POST /api/public/listings/merge-device
     [HttpPost("merge-device")]
-    [Authorize(Roles = "Explorer")]
+    [Authorize(Roles = MemberRoles)]
     public async Task<IActionResult> MergeDevice([FromBody] MergeDeviceDto dto)
     {
         if (string.IsNullOrWhiteSpace(dto.DeviceId))
@@ -1201,7 +1209,7 @@ public class PublicListingController : ControllerBase
             .Where(c => c.AnonymousDeviceId == dto.DeviceId)
             .ToListAsync();
 
-        var explorerForName = await _context.Explorers.FindAsync(explorerId);
+        var explorerForName = await _context.PortalUsers.FindAsync(explorerId);
         var explorerName = explorerForName != null
             ? $"{explorerForName.FirstName} {explorerForName.LastName}".Trim()
             : string.Empty;
@@ -1237,14 +1245,14 @@ public class PublicListingController : ControllerBase
 
         HouseListingComment comment;
 
-        var idStr = User.Identity?.IsAuthenticated == true && User.IsInRole("Explorer")
+        var idStr = IsMember()
             ? User.FindFirstValue(ClaimTypes.NameIdentifier)
             : null;
         Guid? explorerId = Guid.TryParse(idStr, out var eid) ? eid : null;
 
         if (explorerId != null)
         {
-            var explorer = await _context.Explorers.FindAsync(explorerId.Value);
+            var explorer = await _context.PortalUsers.FindAsync(explorerId.Value);
             if (explorer == null) return Unauthorized();
 
             comment = new HouseListingComment

@@ -13,10 +13,12 @@ public class UpdateFlatDto
     public string? GoogleMapsLink { get; set; }
     public Guid? AgentId { get; set; }
     public bool ClearAgent { get; set; } = false;
-    public int RentDueDay { get; set; }
-    public int BillableGracePeriodMonths { get; set; }
-    public int VacateNoticeDeadlineDay { get; set; }
-    public bool SitDeposit { get; set; }
+    // Optional: a value left out means "leave it as it is". They were plain int/bool, so a form that did not send them
+    // proposed 0, 0 and false, and approving any flat edit wiped the grace period, vacate deadline and sit-deposit setting.
+    public int? RentDueDay { get; set; }
+    public int? BillableGracePeriodMonths { get; set; }
+    public int? VacateNoticeDeadlineDay { get; set; }
+    public bool? SitDeposit { get; set; }
     public bool? RewardEnabled { get; set; }
     public decimal? ManagementFeePercentage { get; set; }
     [Required]
