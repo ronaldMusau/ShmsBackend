@@ -34,6 +34,13 @@ public abstract class PortalUser : ISoftDelete
     public bool IsLockedOut { get; set; } = false;
     public int PasswordResetAttempts { get; set; } = 0;
 
+    // Phone app lock: after 5 minutes without use the app asks for this 4-digit PIN instead of a full sign-in.
+    // Stored as a BCrypt hash only. Wrong tries are counted; at 3 in a row that device is signed out. Staff (SuperAdmin, Admin,
+    // Secretary) can clear it, which also signs the person out everywhere so a full sign-in comes before a new PIN.
+    public string? AppPinHash { get; set; }
+    public int AppPinFailedAttempts { get; set; } = 0;
+    public DateTime? AppPinSetAt { get; set; }
+
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public PortalUserType PortalUserType { get; set; }

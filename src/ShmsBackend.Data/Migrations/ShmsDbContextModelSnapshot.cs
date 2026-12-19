@@ -2430,6 +2430,15 @@ namespace ShmsBackend.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int>("AppPinFailedAttempts")
+                        .HasColumnType("int");
+
+                    b.Property<string>("AppPinHash")
+                        .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTime?>("AppPinSetAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<string>("Constituency")
                         .HasColumnType("nvarchar(max)");
 
