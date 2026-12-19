@@ -2329,20 +2329,7 @@ public class VacateController : ControllerBase
         }
         catch (Exception ex) { _logger.LogError(ex, "Failed to notify management of new tenant vacate message"); }
 
-        try
-        {
-            var superAdmins = await _context.SuperAdmins.Select(u => new { u.Id, u.Email, u.FirstName }).ToListAsync();
-            var adminUsers = await _context.AdminUsers.Select(u => new { u.Id, u.Email, u.FirstName }).ToListAsync();
-            var managers = await _context.Managers.Select(u => new { u.Id, u.Email, u.FirstName }).ToListAsync();
-            var secretaries = await _context.Secretaries.Select(u => new { u.Id, u.Email, u.FirstName }).ToListAsync();
-            var managementUsers = superAdmins.Concat(adminUsers).Concat(managers).Concat(secretaries).ToList();
-            foreach (var mgr in managementUsers)
-            {
-                try { await _emailService.SendVacateTenantMessageManagementEmailAsync(mgr.Email, mgr.FirstName, houseNumber, dto.Message, mgr.Id.ToString(), false); }
-                catch (Exception ex) { _logger.LogError(ex, "Failed to send vacate tenant message email to {Email}", ShmsBackend.Api.Common.LogMask.Email(mgr.Email)); }
-            }
-        }
-        catch (Exception ex) { _logger.LogError(ex, "Failed to query management users for vacate tenant message email"); }
+        // Messages are in-app only (the notification above): no email per message (decided 19 Dec 2026).
 
         return Ok(new
         {
