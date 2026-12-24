@@ -120,11 +120,22 @@ public class VacateController : ControllerBase
                 advanceCreditAmount = advanceCredit,
                 windowOpen,
                 vacateNoticeDeadlineDay = deadlineDay,
+                // The months the tenant may choose, worked out here (Nairobi time) so the screens offer exactly
+                // what CreateRequest accepts, whatever the phone's own date says.
+                allowedMonths = AllowedVacateMonths(ShmsBackend.Api.Utilities.Eat.Now)
+                    .Select(m => new { month = m.Month, year = m.Year, label = m.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture) }),
                 sitDeposit = tenant.House.Flat.SitDeposit,
                 depositFee = tenant.House.DepositFee,
                 activeRequestId = activeRequest?.Id
             }
         });
+    }
+
+    /// <summary>The months a tenant may move out by: this month (Nairobi) and the next five, as the 1st of each month.</summary>
+    internal static List<DateTime> AllowedVacateMonths(DateTime nairobiNow)
+    {
+        var first = new DateTime(nairobiNow.Year, nairobiNow.Month, 1);
+        return Enumerable.Range(0, 6).Select(first.AddMonths).ToList();
     }
 
     // POST /api/vacate/request
@@ -191,9 +202,8 @@ public class VacateController : ControllerBase
         catch { return BadRequest(new { success = false, message = "Invalid vacate month or year." }); }
 
         var now = ShmsBackend.Api.Utilities.Eat.Now;
-        var minDate = new DateTime(now.Year, now.Month, 1);
-        var maxDate = minDate.AddMonths(5);
-        if (requestDate < minDate || requestDate > maxDate)
+        var allowed = AllowedVacateMonths(now);
+        if (!allowed.Contains(requestDate))
             return BadRequest(new { success = false, message = "Vacate month must be between now and 5 months from today." });
 
         // Checked after the month is validated, since the figure is anchored to the chosen vacate month: only
