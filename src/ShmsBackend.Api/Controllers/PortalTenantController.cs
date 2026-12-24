@@ -57,6 +57,12 @@ public class PortalTenantController : ControllerBase
             .OrderByDescending(pc => pc.CreatedAt)
             .FirstOrDefaultAsync();
 
+        // The agents looking after this flat, so the tenant knows who to call.
+        var agents = await _context.AgentFlats
+            .Where(af => af.FlatId == h.FlatId && af.Agent.IsActive && !af.Agent.IsDeleted)
+            .Select(af => new { af.Agent.FirstName, af.Agent.LastName, af.Agent.PhoneNumber, af.Agent.AgencyName })
+            .ToListAsync();
+
         var tenantTypeImages = await _context.HouseTypeImages
             .Where(hti => hti.FlatId == h.FlatId && hti.HouseTypeId == h.HouseTypeId)
             .OrderBy(hti => hti.SortOrder)
@@ -94,6 +100,7 @@ public class PortalTenantController : ControllerBase
                 h.Flat.Ward
             },
             Images = tenantTypeImages.Select(ti => new { ti.Id, ti.ImagePath }).ToList(),
+            Agents = agents.Select(a => new { Name = $"{a.FirstName} {a.LastName}".Trim(), a.PhoneNumber, a.AgencyName }).ToList(),
             TenantProfile = new
             {
                 tenant.FirstName,

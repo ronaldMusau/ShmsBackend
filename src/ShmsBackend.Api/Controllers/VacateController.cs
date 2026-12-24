@@ -1214,6 +1214,8 @@ public class VacateController : ControllerBase
                 houseNumber = house?.HouseNumber ?? "-",
                 flatName = flat?.FlatName ?? "-",
                 assignedAgentName = agent != null ? $"{agent.FirstName} {agent.LastName}" : null,
+                assignedAgentPhone = agent?.PhoneNumber,
+                assignedAgentAgency = agent?.AgencyName,
                 inspectionLines = vacateRequest.InspectionLines
                     .OrderBy(l => l.LineOrder)
                     .Select(l => new
@@ -2275,6 +2277,11 @@ public class VacateController : ControllerBase
         if (vacateRequest == null)
             return NotFound(new { success = false, message = "Vacate request not found." });
 
+        // Same rule as GetTenantVacateRequest: a request from an earlier tenancy on this account is not this tenant's now.
+        var me = await _context.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == GetCallerId());
+        if (me == null || vacateRequest.TenancyCycle != me.TenancyCycle)
+            return NotFound(new { success = false, message = "Vacate request not found." });
+
         var messages = await _context.VacateMessages
             .Where(m => m.VacateRequestId == id)
             .OrderBy(m => m.CreatedAt)
@@ -2310,6 +2317,11 @@ public class VacateController : ControllerBase
         var vacateRequest = await _context.VacateRequests
             .FirstOrDefaultAsync(v => v.Id == id && !v.IsDeleted && v.TenantId == GetCallerId());
         if (vacateRequest == null)
+            return NotFound(new { success = false, message = "Vacate request not found." });
+
+        // Same rule as GetTenantVacateRequest: a request from an earlier tenancy on this account is not this tenant's now.
+        var me = await _context.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == GetCallerId());
+        if (me == null || vacateRequest.TenancyCycle != me.TenancyCycle)
             return NotFound(new { success = false, message = "Vacate request not found." });
 
         if (vacateRequest.Status == "Cancelled" || vacateRequest.ClosedAt != null)
