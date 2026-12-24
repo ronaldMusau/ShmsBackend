@@ -136,7 +136,7 @@ public class PaymentService : IPaymentService
         if (existingInitial != null)
             return existingInitial;
 
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // Nairobi calendar (month, due dates); timestamps stay UTC
         var moveInYear = tenant.LeaseStartYear ?? now.Year;
         var moveInMonth = tenant.LeaseStartMonth ?? now.Month;
 
@@ -203,7 +203,7 @@ public class PaymentService : IPaymentService
 
         var house = tenant.House;
         var flat = house.Flat;
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // Nairobi calendar (month, due dates); timestamps stay UTC
 
         // Find earliest month that has no row or still has a balance owing — skip only fully-settled months
         var cursorMonth = now.Month;
@@ -1211,7 +1211,7 @@ public class PaymentService : IPaymentService
     /// </summary>
     private async Task<PaymentStatus?> HouseStatusAfterAsync(PaymentRecord payment)
     {
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // Nairobi calendar (month, due dates); timestamps stay UTC
         if (HouseStatusPlan.IsAhead(payment.Year, payment.Month, now)) return null;
         var others = await _context.Payments.AsNoTracking()
             .Where(p => p.TenantId == payment.TenantId && p.HouseId == payment.HouseId && p.TenancyCycle == payment.TenancyCycle
@@ -1285,7 +1285,7 @@ public class PaymentService : IPaymentService
 
     public async Task<PaymentRecord?> GetCurrentMonthPaymentAsync(Guid tenantId)
     {
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // Nairobi calendar (month, due dates); timestamps stay UTC
         return await _context.Payments
             .Where(p => p.TenantId == tenantId &&
                         p.Month == now.Month &&
@@ -1297,7 +1297,7 @@ public class PaymentService : IPaymentService
 
     public async Task GenerateMonthlyPaymentsAsync()
     {
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // Nairobi calendar (month, due dates); timestamps stay UTC
         _logger.LogInformation("Generating monthly payments for {Month}/{Year}", now.Month, now.Year);
 
         var duePriceChanges = await _context.PendingRentChanges
@@ -1554,7 +1554,7 @@ public class PaymentService : IPaymentService
 
     public async Task SendRentChangeRemindersAsync()
     {
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // Nairobi calendar (month, due dates); timestamps stay UTC
         _logger.LogInformation("Checking for rent change reminders due on {Date}", now.Date);
 
         var pendingReminders = await _context.PendingRentChanges
@@ -1616,7 +1616,7 @@ public class PaymentService : IPaymentService
 
     public async Task CheckOverduePaymentsAsync()
     {
-        var overdueThreshold = DateTime.UtcNow.AddDays(-3);
+        var overdueThreshold = ShmsBackend.Api.Utilities.Eat.Now.AddDays(-3);   // due dates are Nairobi dates; graceCutoff below compares UTC CreatedAt
         var graceCutoff = DateTime.UtcNow.AddHours(-24);
         _logger.LogInformation("Checking overdue payments, threshold: {Threshold}", overdueThreshold);
 
