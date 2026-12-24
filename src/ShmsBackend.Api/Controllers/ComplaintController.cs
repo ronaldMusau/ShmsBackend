@@ -964,7 +964,7 @@ public class BillableDecisionDto
     public bool IsBillable { get; set; }
     public string? Justification { get; set; }
     public string? BillableTarget { get; set; }
-    public decimal? BillableAmount { get; set; }
+    [WholeShillings] public decimal? BillableAmount { get; set; }
     public string? OverrideReason { get; set; }
     public string? ResolutionNotes { get; set; }
 }

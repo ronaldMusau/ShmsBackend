@@ -7,6 +7,7 @@ using ShmsBackend.Data.Context;
 using ShmsBackend.Data.Enums;
 using ShmsBackend.Data.Models.Entities.Portal;
 using System.Security.Claims;
+using ShmsBackend.Api.Helpers;
 
 namespace ShmsBackend.Api.Controllers;
 
@@ -535,5 +536,5 @@ public class TenantPayDto
 {
     public Guid? PaymentId { get; set; }
     public string PhoneNumber { get; set; } = string.Empty;
-    public decimal? Amount { get; set; }
+    [WholeShillings] public decimal? Amount { get; set; }
 }

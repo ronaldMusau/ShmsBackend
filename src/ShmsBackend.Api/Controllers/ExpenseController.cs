@@ -10,6 +10,7 @@ using ShmsBackend.Api.Services;
 using ShmsBackend.Api.Services.Reports;
 using ShmsBackend.Data.Context;
 using ShmsBackend.Data.Models.Entities.Portal;
+using ShmsBackend.Api.Helpers;
 
 namespace ShmsBackend.Api.Controllers;
 
@@ -340,7 +341,7 @@ public class CreateExpenseDto
 {
     public Guid? FlatId { get; set; }
     public Guid? HouseId { get; set; }
-    public decimal Amount { get; set; }
+    [WholeShillings] public decimal Amount { get; set; }
     public string? Description { get; set; }
     public DateTime ExpenseDate { get; set; }
 }
@@ -349,7 +350,7 @@ public class UpdateExpenseDto
 {
     public Guid? FlatId { get; set; }
     public Guid? HouseId { get; set; }
-    public decimal? Amount { get; set; }
+    [WholeShillings] public decimal? Amount { get; set; }
     public string? Description { get; set; }
     public DateTime? ExpenseDate { get; set; }
 }

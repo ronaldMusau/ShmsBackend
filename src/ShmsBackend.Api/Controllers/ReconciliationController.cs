@@ -186,7 +186,7 @@ public class ReconciliationController : ControllerBase, Microsoft.AspNetCore.Mvc
     }
 
 
-    public record ApplyRequest(string CheckoutRequestId, string ReceiptNumber, decimal? Amount);
+    public record ApplyRequest(string CheckoutRequestId, string ReceiptNumber, [property: ShmsBackend.Api.Helpers.WholeShillings] decimal? Amount);
 
     /// <summary>
     /// Records a payment that M-Pesa took but the app never received the callback for. The accountant gives the receipt number from the

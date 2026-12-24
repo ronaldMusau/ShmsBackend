@@ -1,5 +1,6 @@
 using System;
 using System.ComponentModel.DataAnnotations;
+using ShmsBackend.Api.Helpers;
 
 namespace ShmsBackend.Api.Models.DTOs.House;
 
@@ -13,11 +14,11 @@ public class CreateHouseDto
 
     [Required]
     [Range(1, double.MaxValue)]
-    public decimal RentFee { get; set; }
+    [WholeShillings] public decimal RentFee { get; set; }
 
     [Required]
     [Range(1, double.MaxValue)]
-    public decimal DepositFee { get; set; }
+    [WholeShillings(AllowZero = true)] public decimal DepositFee { get; set; }
 
     [Required]
     public Guid FlatId { get; set; }

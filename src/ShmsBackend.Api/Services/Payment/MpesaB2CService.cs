@@ -84,6 +84,9 @@ public class MpesaB2CService : IMpesaB2CService
     public async Task<B2CSendResult> SendAsync(Guid payoutId, string phone, decimal amount, string remarks)
     {
         if (!IsConfigured(out var problem)) return new(false, null, "CONFIG", problem);
+        // Whole shillings only: never send less than we record by dropping cents.
+        if (amount < 1 || decimal.Truncate(amount) != amount)
+            return new(false, null, "AMOUNT", "A payout must be a whole number of shillings, KES 1 or more.");
         try
         {
             var token = await TokenAsync();

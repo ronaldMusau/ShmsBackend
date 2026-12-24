@@ -2645,7 +2645,7 @@ public class VacateApprovalActionDto
 public class VacateLineAmountDto
 {
     public Guid LineId { get; set; }
-    public decimal Amount { get; set; }
+    [WholeShillings(AllowZero = true)] public decimal Amount { get; set; }
 }
 
 public class VacateResubmitDto

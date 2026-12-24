@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using ShmsBackend.Api.Helpers;
 
 namespace ShmsBackend.Api.Models.DTOs.Flat;
 
@@ -31,8 +32,8 @@ public class HouseTypeChangeDto
     public string ActionType { get; set; } = string.Empty;
     public Guid HouseTypeId { get; set; }
     public string? Prefix { get; set; }
-    public decimal? RentFee { get; set; }
-    public decimal? DepositFee { get; set; }
+    [WholeShillings] public decimal? RentFee { get; set; }
+    [WholeShillings(AllowZero = true)] public decimal? DepositFee { get; set; }
     public int? Count { get; set; }
     public int? AdditionalCount { get; set; }
     public string? DeleteReason { get; set; }

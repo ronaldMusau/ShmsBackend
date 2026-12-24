@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using ShmsBackend.Data.Context;
 using ShmsBackend.Data.Models.Entities.Portal;
+using ShmsBackend.Api.Helpers;
 
 namespace ShmsBackend.Api.Controllers;
 
@@ -389,8 +390,8 @@ public class CompanySettingsController : ControllerBase
 
 public class UpdatePaymentLimitsDto
 {
-    public decimal? MaxSinglePaymentAmount { get; set; }
-    public decimal? MaxDailyPaymentPerTenant { get; set; }
+    [WholeShillings] public decimal? MaxSinglePaymentAmount { get; set; }
+    [WholeShillings] public decimal? MaxDailyPaymentPerTenant { get; set; }
 }
 
 public class UpdateOperationsSettingsDto

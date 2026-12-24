@@ -215,7 +215,11 @@ public class MpesaService : IMpesaService
             var formattedPhone = FormatPhoneNumber(request.PhoneNumber);
             if (!SafaricomPhone.IsMatch(formattedPhone))
                 throw new ArgumentException("Enter a valid Safaricom phone number, e.g. 0712 345 678 or 0112 345 678.");
-            var amount = (int)Math.Round(request.Amount, MidpointRounding.AwayFromZero);
+            // Whole shillings only: an amount with cents is refused, never rounded, so the tenant is charged exactly
+            // what we record (rounding 1.49 to 1 or 1.99 to 2 made the two differ).
+            if (decimal.Truncate(request.Amount) != request.Amount)
+                throw new ArgumentException("The amount must be a whole number of shillings (no cents).");
+            var amount = (int)request.Amount;
             if (amount < 1)
                 throw new ArgumentException("The amount must be at least KES 1.");
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.ComponentModel.DataAnnotations;
+using ShmsBackend.Api.Helpers;
 
 namespace ShmsBackend.Api.Models.DTOs.Flat;
 
@@ -18,11 +19,11 @@ public class HouseGroupDto
 
     [Required]
     [Range(1, double.MaxValue)]
-    public decimal RentFee { get; set; }
+    [WholeShillings] public decimal RentFee { get; set; }
 
     [Required]
     [Range(1, double.MaxValue)]
-    public decimal DepositFee { get; set; }
+    [WholeShillings(AllowZero = true)] public decimal DepositFee { get; set; }
 
     public bool ExistingTenant { get; set; } = false;
 }

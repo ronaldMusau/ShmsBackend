@@ -7,6 +7,7 @@ using ShmsBackend.Api.Services;
 using ShmsBackend.Api.Services.Payment;
 using ShmsBackend.Data.Context;
 using ShmsBackend.Data.Models.Entities.Portal;
+using ShmsBackend.Api.Helpers;
 
 namespace ShmsBackend.Api.Controllers;
 
@@ -1080,7 +1081,7 @@ public class InitiatePaymentDto
     public Guid TenantId { get; set; }
     public Guid HouseId { get; set; }
     public string PhoneNumber { get; set; } = string.Empty;
-    public decimal? Amount { get; set; }
+    [WholeShillings] public decimal? Amount { get; set; }
 }
 
 public class RetryPaymentDto
@@ -1090,8 +1091,8 @@ public class RetryPaymentDto
 
 public class ServiceChargeDto
 {
-    public decimal MinRent { get; set; }
-    public decimal MaxRent { get; set; }
-    public decimal ServiceCharge { get; set; }
+    [WholeShillings(AllowZero = true)] public decimal MinRent { get; set; }
+    [WholeShillings] public decimal MaxRent { get; set; }
+    [WholeShillings(AllowZero = true)] public decimal ServiceCharge { get; set; }
     public string? Description { get; set; }
 }
