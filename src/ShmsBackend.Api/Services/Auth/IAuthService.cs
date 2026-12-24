@@ -15,5 +15,5 @@ public interface IAuthService
     Task<ApiResponse<string>> LogoutAsync(string token, Guid? userId = null, Guid? sessionId = null);
     Task<ApiResponse<string>> RequestPasswordResetAsync(RequestPasswordResetDto requestPasswordResetDto);
     Task<ApiResponse<string>> ResetPasswordAsync(ResetPasswordDto dto);
-    Task<ApiResponse<string>> ChangePasswordAsync(Guid adminId, ChangePasswordDto dto);
+    Task<ApiResponse<string>> ChangePasswordAsync(Guid adminId, ChangePasswordDto dto, Guid? keepSessionId = null);
 }

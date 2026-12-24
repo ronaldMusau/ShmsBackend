@@ -461,7 +461,7 @@ public class AuthService : IAuthService
         }
     }
 
-    public async Task<ApiResponse<string>> ChangePasswordAsync(Guid adminId, ChangePasswordDto dto)
+    public async Task<ApiResponse<string>> ChangePasswordAsync(Guid adminId, ChangePasswordDto dto, Guid? keepSessionId = null)
     {
         try
         {
@@ -480,6 +480,15 @@ public class AuthService : IAuthService
 
             await _unitOfWork.Admins.UpdateAsync(admin);
             await _unitOfWork.SaveChangesAsync();
+
+            // Every other device signed in as this staff member is signed out; this one stays signed in.
+            if (keepSessionId != null)
+                await _sessions.EndOthersAsync(admin.Id, SessionKinds.Admin, keepSessionId.Value, SessionEndReasons.PasswordChanged);
+            else
+            {
+                await _sessions.EndAllAsync(admin.Id, SessionKinds.Admin, SessionEndReasons.PasswordChanged);
+                await _unitOfWork.SaveChangesAsync();
+            }
 
             _logger.LogInformation("Password changed successfully for admin: {AdminId}", adminId);
             return ApiResponse<string>.SuccessResponse("Password changed successfully.", "Password updated");

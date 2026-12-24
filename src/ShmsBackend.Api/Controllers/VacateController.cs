@@ -85,7 +85,7 @@ public class VacateController : ControllerBase
         // Vacate arrears = only rows whose due date has passed — a partially prepaid future month isn't owed yet.
         // STRICT overdue test — not the looser "payable now" duePayments query in PaymentController/
         // PortalPaymentController, which includes the current month before its due date.
-        var todayUtc = DateTime.UtcNow.Date;
+        var todayUtc = ShmsBackend.Api.Utilities.Eat.Today;
         var arrears = await _context.Payments
             .Where(p => p.TenantId == tenantId
                 && p.TenancyCycle == tenant.TenancyCycle
@@ -98,11 +98,11 @@ public class VacateController : ControllerBase
 
         // No vacate month chosen yet — anchor at the current month: "paid credit that's at risk if they vacate".
         // CreateRequest re-checks against the chosen month, which can only give the same or a smaller figure.
-        var nowUtc = DateTime.UtcNow;
+        var nowUtc = ShmsBackend.Api.Utilities.Eat.Now;
         var advanceCredit = await _paymentService.GetForfeitableAdvanceAsync(
             tenantId, tenant.House.Id, tenant.TenancyCycle, nowUtc.Month, nowUtc.Year);
 
-        var today = DateTime.UtcNow.Day;
+        var today = ShmsBackend.Api.Utilities.Eat.Now.Day;
         var deadlineDay = tenant.House.Flat.VacateNoticeDeadlineDay;
         var windowOpen = today <= deadlineDay;
 
@@ -152,13 +152,13 @@ public class VacateController : ControllerBase
         if (callerRole == "Tenant" && TenantAccessHelper.IsReadOnlyUntilMoveIn(tenant))
             return BadRequest(new { success = false, message = "Your account is read-only until your move-in month arrives." });
 
-        if (callerRole == "Tenant" && DateTime.UtcNow.Day > tenant.House.Flat.VacateNoticeDeadlineDay)
+        if (callerRole == "Tenant" && ShmsBackend.Api.Utilities.Eat.Now.Day > tenant.House.Flat.VacateNoticeDeadlineDay)
             return BadRequest(new { success = false, message = "Vacate notice window has closed for this month." });
 
         // Vacate arrears = only rows whose due date has passed — a partially prepaid future month isn't owed yet.
         // STRICT overdue test — not the looser "payable now" duePayments query in PaymentController/
         // PortalPaymentController, which includes the current month before its due date.
-        var todayUtc = DateTime.UtcNow.Date;
+        var todayUtc = ShmsBackend.Api.Utilities.Eat.Today;
         var arrears = await _context.Payments
             .Where(p => p.TenantId == dto.TenantId
                 && p.TenancyCycle == tenant.TenancyCycle
@@ -190,7 +190,7 @@ public class VacateController : ControllerBase
         try { requestDate = new DateTime(dto.VacateYear, dto.VacateMonth, 1); }
         catch { return BadRequest(new { success = false, message = "Invalid vacate month or year." }); }
 
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;
         var minDate = new DateTime(now.Year, now.Month, 1);
         var maxDate = minDate.AddMonths(5);
         if (requestDate < minDate || requestDate > maxDate)
@@ -375,7 +375,7 @@ public class VacateController : ControllerBase
         if (tenant != null && house?.Flat != null)
         {
             var flat = house.Flat;
-            var now = DateTime.UtcNow;
+            var now = ShmsBackend.Api.Utilities.Eat.Now;
 
             var cursorYear = vacateRequest.VacateYear;
             var cursorMonth = vacateRequest.VacateMonth;
@@ -2386,7 +2386,7 @@ public class VacateController : ControllerBase
         // Rows after the vacate month are forfeited at settlement, so their unpaid remainder is never owed.
         // STRICT overdue test — not the looser "payable now" duePayments query in PaymentController/
         // PortalPaymentController, which includes the current month before its due date.
-        var todayUtc = DateTime.UtcNow.Date;
+        var todayUtc = ShmsBackend.Api.Utilities.Eat.Today;
         var arrears = await _context.Payments
             .Where(p => p.TenantId == vacateRequest.TenantId
                 && p.TenancyCycle == tenant.TenancyCycle
@@ -2452,7 +2452,7 @@ public class VacateController : ControllerBase
         // Same rule as GetClearChecklist: due rows only, nothing after the vacate month.
         // STRICT overdue test — not the looser "payable now" duePayments query in PaymentController/
         // PortalPaymentController, which includes the current month before its due date.
-        var todayUtc = DateTime.UtcNow.Date;
+        var todayUtc = ShmsBackend.Api.Utilities.Eat.Today;
         var arrears = await _context.Payments
             .Where(p => p.TenantId == vacateRequest.TenantId
                 && p.TenancyCycle == tenant.TenancyCycle

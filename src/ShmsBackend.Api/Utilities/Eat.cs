@@ -10,4 +10,10 @@ public static class Eat
 {
     public static DateTime From(DateTime utc) =>
         DateTime.SpecifyKind(utc, DateTimeKind.Utc).AddHours(3);
+
+    /// <summary>Nairobi wall-clock time now. Use for calendar rules (today's date, the day of the month, this month).</summary>
+    public static DateTime Now => From(DateTime.UtcNow);
+
+    /// <summary>Nairobi date today (midnight), to compare with stored calendar dates such as a rent due date.</summary>
+    public static DateTime Today => Now.Date;
 }

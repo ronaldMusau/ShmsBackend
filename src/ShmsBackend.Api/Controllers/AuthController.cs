@@ -408,7 +408,8 @@ public class AuthController : ControllerBase
         if (!Guid.TryParse(adminIdClaim, out var adminId))
             return Unauthorized();
 
-        var result = await _authService.ChangePasswordAsync(adminId, dto);
+        var result = await _authService.ChangePasswordAsync(adminId, dto,
+            ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentSessionId(User));
         if (!result.Success)
             return BadRequest(result);
         return Ok(result);
