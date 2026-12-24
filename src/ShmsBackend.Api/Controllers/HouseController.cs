@@ -675,6 +675,16 @@ public class HouseController : ControllerBase
     [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager")]
     public async Task<IActionResult> BulkPriceChange([FromBody] BulkPriceChangeDto dto)
     {
+        // One house type in a flat has one price: a price change must cover every house of each type it touches.
+        var picked = await _context.Houses.Where(h => dto.HouseIds.Contains(h.Id))
+            .Select(h => new { h.FlatId, h.HouseTypeId }).Distinct().ToListAsync();
+        foreach (var g in picked)
+        {
+            var missing = await _context.Houses.AnyAsync(h => h.FlatId == g.FlatId && h.HouseTypeId == g.HouseTypeId && !h.IsDeleted && !dto.HouseIds.Contains(h.Id));
+            if (missing)
+                return BadRequest(new { success = false, message = "A price change must include every house of that type on the flat. Rent and deposit are the same for the whole house type." });
+        }
+
         var results = new List<object>();
         foreach (var houseId in dto.HouseIds)
         {
