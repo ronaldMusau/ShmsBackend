@@ -356,6 +356,8 @@ public class ShmsDbContext : DbContext
             entity.HasKey(e => e.Id);
             entity.Property(e => e.NewRentFee).HasColumnType("decimal(10,2)");
             entity.Property(e => e.NewDepositFee).HasColumnType("decimal(10,2)");
+            entity.Property(e => e.OldRentFee).HasColumnType("decimal(10,2)");
+            entity.Property(e => e.OldDepositFee).HasColumnType("decimal(10,2)");
             entity.Property(e => e.CreatedAt).HasDefaultValueSql("GETUTCDATE()");
             entity.HasOne(e => e.House)
                   .WithMany()
