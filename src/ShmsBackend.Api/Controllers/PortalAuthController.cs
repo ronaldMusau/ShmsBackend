@@ -276,6 +276,9 @@ public class PortalAuthController : ControllerBase
         var county = user.County;
         var constituency = user.Constituency;
         var ward = user.Ward;
+        string? houseNumber = null;
+        // Agency name is kept on Landlord and Agent accounts only.
+        var agencyName = user switch { ShmsBackend.Data.Models.Entities.Portal.Agent a => a.AgencyName, ShmsBackend.Data.Models.Entities.Portal.Landlord l => l.AgencyName, _ => null };
 
         if (user.PortalUserType == PortalUserType.Tenant)
         {
@@ -284,6 +287,7 @@ public class PortalAuthController : ControllerBase
                     .ThenInclude(h => h!.Flat)
                 .FirstOrDefaultAsync(t => t.Id == userId);
 
+            houseNumber = tenant?.House?.HouseNumber;
             if (tenant?.House?.Flat != null)
             {
                 county = tenant.House.Flat.County;
@@ -308,6 +312,8 @@ public class PortalAuthController : ControllerBase
                 County = county,
                 Constituency = constituency,
                 Ward = ward,
+                HouseNumber = houseNumber,
+                AgencyName = agencyName,
                 user.IsActive,
                 user.IsEmailVerified,
                 user.PortalUserType,
