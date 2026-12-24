@@ -42,7 +42,7 @@ public class VacateClosureService
     /// <summary>Unpaid rent due up to and including the vacate month (strictly overdue rows only).</summary>
     public async Task<decimal> GetArrearsAsync(VacateRequest vacateRequest, Tenant tenant)
     {
-        var todayUtc = DateTime.UtcNow.Date;
+        var todayUtc = ShmsBackend.Api.Utilities.Eat.Today;   // due dates are Nairobi calendar dates
         return await _context.Payments
             .Where(p => p.TenantId == vacateRequest.TenantId
                 && p.TenancyCycle == tenant.TenancyCycle

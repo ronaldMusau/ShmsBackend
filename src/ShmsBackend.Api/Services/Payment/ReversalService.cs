@@ -112,7 +112,7 @@ public class ReversalService : IReversalService
             _db.PaymentApplications.RemoveRange(removed);
             row.AmountPaid = newPaid;
             row.Balance = Math.Max(0m, row.Amount - newPaid);
-            row.PaymentStatus = newPaid <= 0 ? (row.DueDate < DateTime.UtcNow ? PaymentTransactionStatus.Overdue : PaymentTransactionStatus.Pending)
+            row.PaymentStatus = newPaid <= 0 ? (row.DueDate < ShmsBackend.Api.Utilities.Eat.Now ? PaymentTransactionStatus.Overdue : PaymentTransactionStatus.Pending)
                 : row.Balance <= 0 ? PaymentTransactionStatus.Paid : PaymentTransactionStatus.PartiallyPaid;
             if (remaining.Count == 0)
             {
@@ -137,10 +137,11 @@ public class ReversalService : IReversalService
         }
 
         var nowUtc = DateTime.UtcNow;
-        if (target.House != null && target.Month == nowUtc.Month && target.Year == nowUtc.Year)
+        var nairobi = ShmsBackend.Api.Utilities.Eat.Now;   // "this month" and due dates are Nairobi calendar rules; nowUtc stays for timestamps
+        if (target.House != null && target.Month == nairobi.Month && target.Year == nairobi.Year)
         {
             target.House.PaymentStatus = target.AmountPaid > 0 ? PaymentStatus.PartiallyPaid
-                : target.DueDate < nowUtc ? PaymentStatus.Overdue : PaymentStatus.NotPaid;
+                : target.DueDate < nairobi ? PaymentStatus.Overdue : PaymentStatus.NotPaid;
             target.House.UpdatedAt = nowUtc;
         }
 

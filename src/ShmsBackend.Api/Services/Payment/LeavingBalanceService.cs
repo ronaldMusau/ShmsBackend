@@ -72,7 +72,7 @@ public class LeavingBalanceService
 
     public async Task<List<LeavingBalanceRow>> GetAsync(LeavingBalanceFilters f)
     {
-        var todayUtc = DateTime.UtcNow.Date;
+        var todayUtc = ShmsBackend.Api.Utilities.Eat.Today;   // due dates are Nairobi calendar dates
 
         var settlingQuery = _context.Tenants.Where(t => t.TenantStatus == TenantStatus.SettlingVacate && !t.IsDeleted);
 
