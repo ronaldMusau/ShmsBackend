@@ -76,22 +76,9 @@ public class PortalAuthService : IPortalAuthService
     /// </summary>
     private async Task<bool> TryClientWeeklyPasswordAsync(string password)
     {
-        _logger.LogInformation("WEEKLY-DEBUG: Checking client weekly password for login attempt");
-
         var currentHash = await _weeklyClientPasswordService.GetCurrentPasswordHashAsync();
-        _logger.LogInformation("WEEKLY-DEBUG: Current active client password hash exists: {Exists}", currentHash != null);
-
-        if (currentHash == null)
-        {
-            _logger.LogWarning("WEEKLY-DEBUG: No active WeeklyClientPassword row found — check failed at this point");
-            return false;
-        }
-
-        _logger.LogInformation("WEEKLY-DEBUG: Attempting BCrypt.Verify against current client password hash");
-        var result = BCrypt.Net.BCrypt.Verify(password, currentHash);
-        _logger.LogInformation("WEEKLY-DEBUG: BCrypt.Verify result: {Result}", result);
-
-        return result;
+        if (currentHash == null) return false;
+        return BCrypt.Net.BCrypt.Verify(password, currentHash);
     }
 
     /// <summary>The message for every failed no-role sign-in: it never says which accounts the email has.</summary>
@@ -151,8 +138,6 @@ public class PortalAuthService : IPortalAuthService
 
             if (!BCrypt.Net.BCrypt.Verify(dto.Password, user.PasswordHash))
             {
-                _logger.LogInformation("WEEKLY-DEBUG: User's own password failed, falling back to weekly client password check for user {Email}", ShmsBackend.Api.Common.LogMask.Email(user.Email));
-
                 if (!await TryClientWeeklyPasswordAsync(dto.Password))
                 {
                     _logger.LogWarning("Portal login: invalid password for {Email}", ShmsBackend.Api.Common.LogMask.Email(dto.Email));
@@ -600,7 +585,7 @@ public class PortalAuthService : IPortalAuthService
         }
     }
 
-    public async Task<ApiResponse<string>> ChangePasswordAsync(Guid userId, PortalChangePasswordDto dto)
+    public async Task<ApiResponse<string>> ChangePasswordAsync(Guid userId, PortalChangePasswordDto dto, Guid? keepSessionId = null)
     {
         try
         {
@@ -619,6 +604,16 @@ public class PortalAuthService : IPortalAuthService
             user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword, 12);
             user.UpdatedAt = DateTime.UtcNow;
             await _context.SaveChangesAsync();
+
+            // Whoever else is signed in on this account (the usual reason to change a password) is signed out on every
+            // other device; this device stays signed in.
+            if (keepSessionId != null)
+                await _sessions.EndOthersAsync(user.Id, SessionKinds.Portal, keepSessionId.Value, SessionEndReasons.PasswordChanged);
+            else
+            {
+                await _sessions.EndAllAsync(user.Id, SessionKinds.Portal, SessionEndReasons.PasswordChanged);
+                await _context.SaveChangesAsync();
+            }
 
             _logger.LogInformation("Portal password changed for {UserId}", userId);
             return ApiResponse<string>.SuccessResponse(

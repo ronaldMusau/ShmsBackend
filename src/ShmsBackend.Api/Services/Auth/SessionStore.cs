@@ -30,6 +30,7 @@ public static class SessionEndReasons
     public const string SecurityLock = "SecurityLock";
     public const string AuthenticatorReset = "AuthenticatorReset";
     public const string PasswordReset = "PasswordReset";
+    public const string PasswordChanged = "PasswordChanged";
     public const string AccountInactive = "AccountInactive";
     public const string SignedOutFromMyDevices = "MyDevices";
     public const string SignedInAgain = "SignedInAgain";

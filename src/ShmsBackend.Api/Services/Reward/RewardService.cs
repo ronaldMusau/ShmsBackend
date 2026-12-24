@@ -110,14 +110,14 @@ public class RewardService : IRewardService
         if (pointsToRedeem <= 0 || pointsToRedeem > tenant.PointsBalance)
             return new RedeemPointsResult { Success = false, Message = "Insufficient points." };
 
-        // Money moves in whole cents only: the KES is rounded down to the cent and only the points worth exactly that
-        // are taken (the rest stay). Without this, half a cent of points was saved as a whole cent paid.
+        // Whole shillings only (rule, 24 Dec 2026): the KES is rounded down to the shilling and only the points worth
+        // exactly that are taken; the rest stay on the balance.
         var (kesAmount, pointsUsed) = RedemptionMath.Convert(pointsToRedeem, settings.RedemptionRate);
         if (kesAmount <= 0)
             return new RedeemPointsResult
             {
                 Success = false,
-                Message = $"You need at least {RedemptionMath.MinimumPoints(settings.RedemptionRate):0.####} points to redeem (they are worth KES 0.01)."
+                Message = $"You need at least {RedemptionMath.MinimumPoints(settings.RedemptionRate):0.####} points to redeem (points are redeemed in whole shillings, KES 1 or more)."
             };
 
         // Same cap as cash payments: with an approved vacate, redeem at most what's still owed through the

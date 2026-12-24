@@ -6,6 +6,7 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using ShmsBackend.Api.Helpers;
 using ShmsBackend.Api.Services.Agreements;
 
 namespace ShmsBackend.Api.Controllers;
@@ -30,6 +31,8 @@ public class PortalAgreementController : ControllerBase
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
 
     private static readonly string[] ImageExt = { ".jpg", ".jpeg", ".png", ".webp" };
+    private const long MaxAgreementBytes = 10 * 1024 * 1024; // 10 MB
+    private const long MaxIdImageBytes = 5 * 1024 * 1024;    // 5 MB each side
 
     // GET /api/portalauth/my-agreement
     [HttpGet("my-agreement")]
@@ -51,6 +54,10 @@ public class PortalAgreementController : ControllerBase
             return BadRequest(new { success = false, message = "A PDF file is required." });
         if (Path.GetExtension(file.FileName).ToLowerInvariant() != ".pdf")
             return BadRequest(new { success = false, message = "Please upload your signed agreement as a PDF." });
+        if (file.Length > MaxAgreementBytes)
+            return BadRequest(new { success = false, message = "The agreement must be 10 MB or smaller." });
+        if (!FileSignature.Matches(file))
+            return BadRequest(new { success = false, message = "That file is not a real PDF." });
 
         await _agreementService.UploadSignedAgreementAsync(uid, file);
         return Ok(new { success = true, message = "Signed agreement uploaded. It is now pending verification." });
@@ -79,6 +86,10 @@ public class PortalAgreementController : ControllerBase
         {
             if (f != null && f.Length > 0 && !ImageExt.Contains(Path.GetExtension(f.FileName).ToLowerInvariant()))
                 return BadRequest(new { success = false, message = "ID images must be JPG, PNG, or WEBP." });
+            if (f != null && f.Length > MaxIdImageBytes)
+                return BadRequest(new { success = false, message = "Each ID image must be 5 MB or smaller." });
+            if (f != null && f.Length > 0 && !FileSignature.Matches(f))
+                return BadRequest(new { success = false, message = "That file is not a real image." });
         }
 
         await _agreementService.UploadIdDocumentAsync(uid, front, back);

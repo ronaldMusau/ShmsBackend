@@ -57,10 +57,15 @@ public class ReceiptRenderer : IReceiptRenderer
         if (data.ServiceChargeAmount.HasValue) rows.Add(("Service Charge Amount", data.ServiceChargeAmount.Value.ToString("N2")));
         if (data.CreditApplied.HasValue) rows.Add(("Credit Applied", data.CreditApplied.Value.ToString("N2")));
 
+        if (data.PointsRedeemed is > 0)
+        {
+            if (data.MpesaPaid is > 0) rows.Add(("Paid by M-Pesa", data.MpesaPaid.Value.ToString("N2")));
+            rows.Add(("Points Redeemed", $"{data.PointsRedeemed.Value:N2}{(string.IsNullOrWhiteSpace(data.RedemptionReference) ? "" : $" ({data.RedemptionReference})")}"));
+        }
         rows.Add(("Amount Paid", data.AmountPaid.ToString("N2")));
         rows.Add(("Balance", data.Balance.ToString("N2")));
         rows.Add(("Payment Method", data.PaymentMethod ?? ""));
-        rows.Add(("Mpesa Receipt Number", data.MpesaReceiptNumber ?? ""));
+        if (!string.IsNullOrWhiteSpace(data.MpesaReceiptNumber)) rows.Add(("Mpesa Receipt Number", data.MpesaReceiptNumber!));
         rows.Add(("Status", data.Status));
 
         return rows;

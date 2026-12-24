@@ -8,6 +8,6 @@ public class PortalChangePasswordDto
     public string CurrentPassword { get; set; } = string.Empty;
 
     [Required]
-    [MinLength(6)]
+    [MinLength(8)]   // same as reset and the screens
     public string NewPassword { get; set; } = string.Empty;
 }

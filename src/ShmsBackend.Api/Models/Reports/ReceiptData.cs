@@ -23,6 +23,12 @@ public class ReceiptData
     public decimal Balance { get; set; }
     public string? PaymentMethod { get; set; }
     public string? MpesaReceiptNumber { get; set; }
+
+    // How a rent month was paid (24 Dec 2026): money from M-Pesa receipts, and money from redeemed points, each shown
+    // with its amount so a month paid (partly) by points says so on its receipt.
+    public decimal? MpesaPaid { get; set; }
+    public decimal? PointsRedeemed { get; set; }
+    public string? RedemptionReference { get; set; }
     public string Status { get; set; } = "";
 
     // Non-rent receipts (complaint charge, vacate settlement): a free-text reference replaces the

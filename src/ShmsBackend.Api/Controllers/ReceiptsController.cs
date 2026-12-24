@@ -36,7 +36,7 @@ public class ReceiptsController : ControllerBase
         if (payment == null) return NotFound(new { success = false, message = "Payment not found." });
         if (!IsAuthorized(payment)) return StatusCode(403, new { success = false, message = "You do not have permission to view this receipt." });
 
-        var data = BuildReceiptData(payment, CallerRole());
+        var data = BuildReceiptData(payment, CallerRole(), await MpesaAppliedAsync(payment.Id));
         var company = await GetOrCreateCompanySettingsAsync();
         return Ok(new { success = true, data, company = CompanyInfo(company) });
     }
@@ -49,7 +49,7 @@ public class ReceiptsController : ControllerBase
         if (payment == null) return NotFound(new { success = false, message = "Payment not found." });
         if (!IsAuthorized(payment)) return StatusCode(403, new { success = false, message = "You do not have permission to view this receipt." });
 
-        var data = BuildReceiptData(payment, CallerRole());
+        var data = BuildReceiptData(payment, CallerRole(), await MpesaAppliedAsync(payment.Id));
         var company = await GetOrCreateCompanySettingsAsync();
 
         return format.ToLowerInvariant() switch
@@ -240,11 +240,18 @@ public class ReceiptsController : ControllerBase
     // Service charge is an internal cost breakdown — Tenant/Landlord should only see what they paid,
     // not this line item. Admin-side roles keep seeing it (same set IsAuthorized grants unrestricted
     // access to).
-    private static ReceiptData BuildReceiptData(Payment payment, string callerRole)
+    /// <summary>Money M-Pesa receipts put on this month (one row per receipt applied).</summary>
+    private Task<decimal> MpesaAppliedAsync(Guid paymentId)
+        => _context.PaymentApplications.Where(a => a.PaymentId == paymentId).SumAsync(a => a.AmountApplied);
+
+    private static ReceiptData BuildReceiptData(Payment payment, string callerRole, decimal mpesaApplied)
     {
+        var pointsPart = ReceiptSplit.PointsPart(payment.AmountPaid, mpesaApplied, payment.CreditApplied, payment.RedemptionReference);
         var receiptNumber = !string.IsNullOrWhiteSpace(payment.MpesaReceiptNumber)
             ? payment.MpesaReceiptNumber!
-            : $"PMT-{payment.Id.ToString()[..8].ToUpperInvariant()}";
+            : !string.IsNullOrWhiteSpace(payment.RedemptionReference)
+                ? payment.RedemptionReference!
+                : $"PMT-{payment.Id.ToString()[..8].ToUpperInvariant()}";
 
         var showServiceCharge = callerRole is "SuperAdmin" or "Admin" or "Secretary" or "Manager" or "Accountant";
 
@@ -269,6 +276,9 @@ public class ReceiptsController : ControllerBase
             Balance = payment.Balance,
             PaymentMethod = payment.PaymentMethod?.ToString(),
             MpesaReceiptNumber = payment.MpesaReceiptNumber,
+            MpesaPaid = pointsPart > 0 ? mpesaApplied : null,
+            PointsRedeemed = pointsPart > 0 ? pointsPart : null,
+            RedemptionReference = pointsPart > 0 ? payment.RedemptionReference : null,
             Status = payment.PaymentStatus.ToString()
         };
     }

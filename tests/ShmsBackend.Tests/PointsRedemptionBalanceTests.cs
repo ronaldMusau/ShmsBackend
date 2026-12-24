@@ -90,30 +90,41 @@ public class PointsRedemptionBalanceTests
         row.Balance.Should().Be(1m);
     }
 
-    // The live case: 1 point at KES 0.005 a point is worth less than a cent, so nothing is redeemed.
+    // Rule (24 Dec 2026): whole shillings only. Points worth less than KES 1 are not redeemed; the part of the points
+    // that doesn't make a whole shilling stays on the balance.
     [Theory]
+    [InlineData(1, 1, 1, 1)]
+    [InlineData(1.01, 1, 1, 1)]          // the 0.01 point stays
+    [InlineData(4.2, 1, 4, 4)]           // BS5's balance: KES 4, 0.2 points stay
+    [InlineData(0.99, 1, 0, 0)]          // worth less than KES 1: nothing redeemed
     [InlineData(1, 0.005, 0, 0)]
-    [InlineData(2, 0.005, 0.01, 2)]
-    [InlineData(3, 0.005, 0.01, 2)]      // the 3rd point is worth half a cent: it stays on the balance
-    [InlineData(5, 0.01, 0.05, 5)]
-    [InlineData(4.5, 0.01, 0.04, 4)]     // half a point is worth half a cent: it stays
-    [InlineData(1, 0.003, 0, 0)]
-    [InlineData(10, 0.003, 0.03, 10)]
-    [InlineData(7, 0.003, 0.02, 6.6667)] // 0.02 / 0.003 = 6.6666.. points, taken rounded UP to 4 decimals
-    public void Points_turn_into_whole_cents_and_only_the_points_worth_them_are_taken(decimal points, decimal rate, decimal kes, decimal used)
+    [InlineData(250, 0.005, 1, 200)]     // 250 points at half a cent = KES 1.25 -> KES 1 for 200 points, 50 stay
+    [InlineData(10, 0.3, 3, 10)]
+    [InlineData(7, 0.3, 2, 6.6667)]      // 2 / 0.3 = 6.666.. points, taken rounded UP to 4 decimals
+    public void Points_turn_into_whole_shillings_and_only_the_points_worth_them_are_taken(decimal points, decimal rate, decimal kes, decimal used)
     {
         var r = RedemptionMath.Convert(points, rate);
         r.Kes.Should().Be(kes);
         r.PointsUsed.Should().Be(used);
         r.PointsUsed.Should().BeLessThanOrEqualTo(points);
-        RedemptionMath.IsWholeCents(r.Kes).Should().BeTrue();
+        RedemptionMath.IsWholeShillings(r.Kes).Should().BeTrue();
         if (kes > 0) (r.PointsUsed * rate).Should().BeGreaterThanOrEqualTo(kes);   // never more money than the points taken are worth
     }
 
     [Theory]
-    [InlineData(0.005, 2)]
-    [InlineData(0.01, 1)]
-    [InlineData(0.003, 3.3334)]
-    public void Minimum_points_are_worth_one_cent(decimal rate, decimal min)
+    [InlineData(1, 1)]
+    [InlineData(0.005, 200)]
+    [InlineData(0.3, 3.3334)]
+    public void Minimum_points_are_worth_one_shilling(decimal rate, decimal min)
         => RedemptionMath.MinimumPoints(rate).Should().Be(min);
+
+    // The receipt of a month paid partly by points shows the points part.
+    [Theory]
+    [InlineData(2, 1, null, "RDM-1", 1)]     // KES 1 by M-Pesa + KES 1 by points
+    [InlineData(2, 0, null, "RDM-1", 2)]     // all by points
+    [InlineData(3, 1, 1.0, "RDM-1", 1)]      // credit carried in is not points
+    [InlineData(2, 2, null, null, 0)]        // no redemption on this month
+    [InlineData(1, 2, null, "RDM-1", 0)]     // never negative
+    public void Receipt_shows_the_points_part_of_a_month(decimal amountPaid, decimal mpesa, double? credit, string? reference, decimal points)
+        => ShmsBackend.Api.Services.Reports.ReceiptSplit.PointsPart(amountPaid, mpesa, (decimal?)credit, reference).Should().Be(points);
 }

@@ -18,12 +18,14 @@ public static class ComplaintFileRules
             if (f.Length == 0) return $"{f.FileName} is empty.";
             if (f.Length > MaxFileSize) return $"{f.FileName} exceeds the 4MB limit.";
             if (!ImageExt.Contains(Path.GetExtension(f.FileName))) return $"{f.FileName} is not a supported image (JPG, PNG, WEBP, GIF).";
+            if (!FileSignature.Matches(f)) return $"{f.FileName} is not a real image file.";
         }
         foreach (var f in documents)
         {
             if (f.Length == 0) return $"{f.FileName} is empty.";
             if (f.Length > MaxFileSize) return $"{f.FileName} exceeds the 4MB limit.";
             if (!DocExt.Contains(Path.GetExtension(f.FileName))) return $"{f.FileName} is not a supported document (PDF, DOC, DOCX, XLS, XLSX, TXT).";
+            if (!FileSignature.Matches(f)) return $"{f.FileName} is not a real {Path.GetExtension(f.FileName).TrimStart('.').ToUpperInvariant()} file.";
         }
         return null;
     }

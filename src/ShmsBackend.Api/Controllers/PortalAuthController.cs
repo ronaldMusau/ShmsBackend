@@ -248,7 +248,8 @@ public class PortalAuthController : ControllerBase
         if (string.IsNullOrEmpty(userIdStr) || !Guid.TryParse(userIdStr, out var userId))
             return Unauthorized(new { success = false, message = "Invalid token." });
 
-        var result = await _portalAuthService.ChangePasswordAsync(userId, dto);
+        var result = await _portalAuthService.ChangePasswordAsync(userId, dto,
+            ShmsBackend.Api.Services.Auth.MyDevicesView.CurrentSessionId(User));
         if (!result.Success)
             return BadRequest(result);
 
