@@ -1190,12 +1190,17 @@ public class VacateController : ControllerBase
             .Include(a => a.Lines)
             .FirstOrDefaultAsync(a => a.VacateRequestId == id);
 
+        // Management replies the tenant has not opened yet (cleared when the tenant opens the messages).
+        var unreadForTenant = await _context.VacateMessages
+            .CountAsync(m => m.VacateRequestId == id && m.SenderRole == "Management" && !m.IsReadByTenant);
+
         return Ok(new
         {
             success = true,
             data = new
             {
                 id = vacateRequest.Id,
+                unreadForTenant,
                 status = vacateRequest.Status,
                 vacateMonth = vacateRequest.VacateMonth,
                 vacateYear = vacateRequest.VacateYear,
