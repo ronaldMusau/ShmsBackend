@@ -2414,6 +2414,12 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<decimal>("NewRentFee")
                         .HasColumnType("decimal(10,2)");
 
+                    b.Property<decimal?>("OldDepositFee")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("OldRentFee")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<DateTime?>("ReminderSentAt")
                         .HasColumnType("datetime2");
 

@@ -193,8 +193,7 @@ public class PaymentDistributionService : IPaymentDistributionService
                 // No row yet — create one, honoring any rent change effective for this specific month (same
                 // "latest applicable, never retroactive" rule CreateInitialPaymentAsync uses) — service charge
                 // is tiered by rent amount, so it's recomputed from the effective rate too, not house.RentFee.
-                var rentChange = await _vacateOwedCalculator.GetApplicableRentChangeAsync(houseId, cursorMonth, cursorYear);
-                var monthlyTotal = rentChange?.NewRentFee ?? house.RentFee;
+                var monthlyTotal = (await _vacateOwedCalculator.PriceForMonthAsync(house, cursorMonth, cursorYear)).Rent;
                 var applyAmount = Math.Min(remaining, monthlyTotal);
                 var newPayment = new PaymentRecord
                 {

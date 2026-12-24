@@ -143,9 +143,7 @@ public class PaymentService : IPaymentService
         // Honor a rent change scheduled to take effect on or before the tenant's actual expected
         // move-in month — pick the latest such change (closest to, but not after, move-in), not just
         // whatever the most-recently-created PendingRentChange happens to be.
-        var applicableRentChange = await _vacateOwedCalculator.GetApplicableRentChangeAsync(houseId, moveInMonth, moveInYear);
-        var effectiveRentFee = applicableRentChange?.NewRentFee ?? house.RentFee;
-        var effectiveDepositFee = applicableRentChange?.NewDepositFee ?? house.DepositFee;
+        var (effectiveRentFee, effectiveDepositFee) = await _vacateOwedCalculator.PriceForMonthAsync(house, moveInMonth, moveInYear);
 
         var totalAmount = effectiveDepositFee + effectiveRentFee;
         // The initial payment covers the tenant's real move-in month (a pre-registered tenant may move in
@@ -242,8 +240,7 @@ public class PaymentService : IPaymentService
 
         // Honor any rent change effective for this specific target month (same "latest applicable" rule as
         // CreateInitialPaymentAsync) rather than always billing today's rate.
-        var rentChange = await _vacateOwedCalculator.GetApplicableRentChangeAsync(house.Id, cursorMonth, cursorYear);
-        var totalDue = rentChange?.NewRentFee ?? house.RentFee;
+        var totalDue = (await _vacateOwedCalculator.PriceForMonthAsync(house, cursorMonth, cursorYear)).Rent;
 
         var rentDueDay = Math.Min(flat.RentDueDay, DateTime.DaysInMonth(cursorYear, cursorMonth));
         var newPayment = new PaymentRecord
@@ -1402,7 +1399,8 @@ public class PaymentService : IPaymentService
                     var rentDueDay = Math.Min(flat.RentDueDay, DateTime.DaysInMonth(ym.Year, ym.Month));
                     var dueDate = new DateTime(ym.Year, ym.Month, rentDueDay);
 
-                    var totalDue = house.RentFee;
+                    // A month before an applied rent change keeps the old rent (finding #0a).
+                    var totalDue = (await _vacateOwedCalculator.PriceForMonthAsync(house, ym.Month, ym.Year)).Rent;
                     var creditApplied = 0m;
 
                     // Read after the previous month was saved, so one credit is never spent twice.
@@ -1422,7 +1420,7 @@ public class PaymentService : IPaymentService
                         Amount = totalDue,
                         AmountPaid = creditApplied,
                         Balance = totalDue - creditApplied,
-                        RentAmount = house.RentFee,
+                        RentAmount = totalDue,
                         ServiceChargeAmount = 0m,
                         CreditApplied = creditApplied > 0 ? creditApplied : null,
                         PaymentStatus = creditApplied >= totalDue

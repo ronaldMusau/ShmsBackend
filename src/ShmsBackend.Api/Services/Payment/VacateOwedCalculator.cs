@@ -17,6 +17,26 @@ public class VacateOwedCalculator
         _context = context;
     }
 
+    /// <summary>
+    /// The rent and deposit for one month of a house, whatever has happened since:
+    /// an unapplied change in force by that month gives its new price; otherwise, if a change has already applied
+    /// from a LATER month, the month is before it and keeps that change's old price; otherwise the house's price.
+    /// </summary>
+    public async Task<(decimal Rent, decimal Deposit)> PriceForMonthAsync(House house, int month, int year)
+    {
+        var pending = await GetApplicableRentChangeAsync(house.Id, month, year);
+        if (pending != null) return (pending.NewRentFee, pending.NewDepositFee);
+
+        var laterApplied = await _context.PendingRentChanges
+            .Where(pc => pc.HouseId == house.Id && pc.AppliedAt != null && pc.OldRentFee != null
+                && (pc.EffectiveYear > year || (pc.EffectiveYear == year && pc.EffectiveMonth > month)))
+            .OrderBy(pc => pc.EffectiveYear).ThenBy(pc => pc.EffectiveMonth)
+            .FirstOrDefaultAsync();
+        if (laterApplied != null) return (laterApplied.OldRentFee!.Value, laterApplied.OldDepositFee ?? house.DepositFee);
+
+        return (house.RentFee, house.DepositFee);
+    }
+
     // An approved vacate that hasn't been cleared yet. ClearVacateRequest only sets ClosedAt (Status stays
     // "Approved"), so ClosedAt — not Status — is what marks it finished.
     public async Task<VacateRequest?> GetActiveApprovedVacateRequestAsync(Guid tenantId)
@@ -106,8 +126,7 @@ public class VacateOwedCalculator
 
             if (!billedMonths.Contains((cursorYear, cursorMonth)) && !beforeLeaseStart && !(isThroughMonth && skipThroughMonth))
             {
-                var rentChange = await GetApplicableRentChangeAsync(houseId, cursorMonth, cursorYear);
-                estimate += rentChange?.NewRentFee ?? house.RentFee;
+                estimate += (await PriceForMonthAsync(house, cursorMonth, cursorYear)).Rent;
             }
 
             cursorMonth++;

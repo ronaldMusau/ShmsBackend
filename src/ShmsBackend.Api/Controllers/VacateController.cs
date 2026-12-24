@@ -409,8 +409,7 @@ public class VacateController : ControllerBase
 
                     // Same rate lookup as CreateInitialPaymentAsync: the latest unapplied rent change effective
                     // by this month, else the house's current rent.
-                    var applicableRentChange = await _vacateOwedCalculator.GetApplicableRentChangeAsync(house.Id, cursorMonth, cursorYear);
-                    var effectiveRentFee = applicableRentChange?.NewRentFee ?? house.RentFee;
+                    var effectiveRentFee = (await _vacateOwedCalculator.PriceForMonthAsync(house, cursorMonth, cursorYear)).Rent;
                     var totalDue = effectiveRentFee;
 
                     _context.Payments.Add(new Payment

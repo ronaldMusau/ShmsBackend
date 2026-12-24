@@ -538,6 +538,8 @@ public class PortalFlatController : ControllerBase
                                     HouseId = groupHouse.Id,
                                     NewRentFee = change.ProposedRentFee!.Value,
                                     NewDepositFee = change.ProposedDepositFee!.Value,
+                                    OldRentFee = groupHouse.RentFee,
+                                    OldDepositFee = groupHouse.DepositFee,
                                     EffectiveMonth = change.ProposedEffectiveMonth!.Value,
                                     EffectiveYear = change.ProposedEffectiveYear!.Value,
                                     CreatedByUserId = request.RequestedByUserId
