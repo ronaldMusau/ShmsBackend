@@ -155,13 +155,16 @@ public class RentChangeBillingTests
     }
 
     [Fact]
-    public void Rent_cut_below_what_is_already_paid_is_left_for_review()
+    public void Rent_cut_below_what_is_already_paid_closes_the_month_at_what_was_paid()
     {
+        // Rent 3, 2.50 paid, cut to 2: what is paid is paid. Nothing owed, no cashback, no credit.
         var row = Row(2027, 2, 3, 2.5m);
 
-        RentChangeBilling.Apply(row, rent: 2, deposit: 2).Should().Be(RentChangeBilling.Outcome.SkippedOverpaid);
-        row.Amount.Should().Be(3);
-        row.Balance.Should().Be(0.5m);
+        RentChangeBilling.Apply(row, rent: 2, deposit: 2).Should().Be(RentChangeBilling.Outcome.ClosedAtPaid);
+        row.Amount.Should().Be(2.5m);
+        row.AmountPaid.Should().Be(2.5m);
+        row.Balance.Should().Be(0);
+        row.PaymentStatus.Should().Be(PaymentTransactionStatus.Paid);
     }
 
     [Fact]

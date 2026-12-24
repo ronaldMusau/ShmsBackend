@@ -23,7 +23,7 @@ public static class RentChangeBilling
         public int Index => EffectiveYear * 12 + (EffectiveMonth - 1);
     }
 
-    public enum Outcome { Unchanged, Rebilled, SkippedPaid, SkippedOverpaid }
+    public enum Outcome { Unchanged, Rebilled, SkippedPaid, SkippedOverpaid, ClosedAtPaid }
 
     private static int Index(int year, int month) => year * 12 + (month - 1);
 
@@ -40,8 +40,9 @@ public static class RentChangeBilling
 
     /// <summary>
     /// Bills one row at the given rent (and deposit, for an initial payment) if it is not yet paid in full.
-    /// A row whose payments so far already exceed the new amount (a rent cut on a part-paid month) is left as it is:
-    /// lowering it would leave money on the row beyond what it owes. That case is logged by the caller for review.
+    /// A rent cut on a part-paid month where more than the new rent is already paid (Ronald, 24 Dec 2026): what is
+    /// paid is paid. The month is closed at the amount paid, with nothing owed, no cashback and no credit. (An
+    /// initial payment with that case is still left for review, as rent and deposit can't be split safely.)
     /// </summary>
     public static Outcome Apply(PaymentRecord row, decimal rent, decimal deposit)
     {
@@ -53,7 +54,16 @@ public static class RentChangeBilling
         var newAmount = isInitial ? rent + deposit : rent;
         if (row.Amount == newAmount && row.RentAmount == rent && (!isInitial || row.DepositAmount == deposit))
             return Outcome.Unchanged;
-        if (row.AmountPaid > newAmount) return Outcome.SkippedOverpaid;
+        if (row.AmountPaid > newAmount)
+        {
+            if (isInitial) return Outcome.SkippedOverpaid;
+            row.Amount = row.AmountPaid;       // closed at what was paid: no balance, no credit (paid minus due = 0)
+            row.RentAmount = row.AmountPaid;
+            row.Balance = 0;
+            row.PaymentStatus = PaymentTransactionStatus.Paid;
+            row.UpdatedAt = DateTime.UtcNow;
+            return Outcome.ClosedAtPaid;
+        }
 
         row.Amount = newAmount;
         row.RentAmount = rent;
