@@ -84,7 +84,6 @@ public interface IEmailService
     Task SendVacateSubmittedManagementEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false);
     Task SendVacateCancelledManagementEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false);
     Task SendVacateInspectionSubmittedManagementEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false);
-    Task SendVacateTenantMessageManagementEmailAsync(string toEmail, string firstName, string houseNumber, string message, string? userId = null, bool isPortalUser = false);
     Task SendVacateClosedManagementEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false);
     Task SendFirstWarningToVacateEmailAsync(string toEmail, string firstName, decimal arrearsAmount, int overdueDays, string? userId = null, bool isPortalUser = false);
     Task SendFinalWarningToVacateEmailAsync(string toEmail, string firstName, decimal arrearsAmount, int overdueDays, string? userId = null, bool isPortalUser = false);

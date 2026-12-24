@@ -661,12 +661,17 @@ public class SessionController : ControllerBase
     public async Task<IActionResult> GetMySessions(
         [FromQuery] string? status,
         [FromQuery] int page = 1,
-        [FromQuery] int pageSize = 6)
+        [FromQuery] int pageSize = 6,
+        [FromQuery] Guid? id = null)
     {
         var explorerId = GetCallerId();
 
         var query = _context.ListingViewingSessions
             .Where(s => s.ExplorerId == explorerId);
+
+        // One viewing (the app's viewing detail): same fields as the list, still only the caller's own.
+        if (id.HasValue)
+            query = query.Where(s => s.Id == id.Value);
 
         if (!string.IsNullOrEmpty(status))
             query = query.Where(s => s.Status == status);
