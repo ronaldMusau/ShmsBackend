@@ -549,13 +549,20 @@ public class PortalPaymentController : ControllerBase
             .Select(p => new { p.RedemptionReference, p.PointsApplied, p.PaidAt, p.UpdatedAt })
             .FirstOrDefaultAsync();
         if (pointsRow != null)
+        {
+            // when the points were redeemed (the month's PaidAt moves on with every later M-Pesa payment)
+            var redeemedAt = await _context.RewardTransactions
+                .Where(t => t.RedemptionReference == pointsRow.RedemptionReference && t.TransactionType == "Redeemed")
+                .Select(t => (DateTime?)t.CreatedAt).FirstOrDefaultAsync();
             applications.Add(new
             {
                 Id = Guid.Empty,
                 MpesaReceiptNumber = $"{pointsRow.RedemptionReference} (points)",
                 AmountApplied = pointsRow.PointsApplied!.Value,
-                AppliedAt = pointsRow.PaidAt ?? pointsRow.UpdatedAt
+                AppliedAt = redeemedAt ?? pointsRow.PaidAt ?? pointsRow.UpdatedAt
             });
+            applications = applications.OrderBy(a => a.AppliedAt).ToList();
+        }
 
         return Ok(new { success = true, data = applications });
     }
