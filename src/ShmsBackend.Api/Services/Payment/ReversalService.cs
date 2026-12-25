@@ -63,12 +63,21 @@ public class ReversalService : IReversalService
         if (source != "Rent payment" || (type != "PaidNoReceipt" && type != "AmountMismatch"))
             return new(false, 400, "Only rent payments flagged for a missing receipt or an amount that does not add up can be reversed.");
         if (target == null) return new(false, 404, "That payment was not found.");
-        if (target.PaymentMethod != PaymentMethod.Mpesa || !string.IsNullOrEmpty(target.RedemptionReference))
-            return new(false, 400, "Only payments made purely by M-Pesa can be reversed here.");
+        // Only M-Pesa money is reversed here. A month paid partly with points or credit keeps that part: only its
+        // M-Pesa receipts (or the M-Pesa amount recorded without one) are taken off.
+        if (!target.Applications.Any() && target.PaymentMethod != PaymentMethod.Mpesa)
+            return new(false, 400, "Only M-Pesa money can be reversed here; this payment was made with points or credit only.");
         if (target.AmountPaid <= 0 && !target.Applications.Any())
             return new(false, 400, "Nothing is recorded as paid on this payment.");
         return null;
     }
+
+    /// <summary>
+    /// What stays paid on the reversed month: credit from an earlier overpayment, points redeemed on it, and any M-Pesa
+    /// receipts not being reversed. Everything else recorded as paid (the money with no receipt behind it) comes off.
+    /// </summary>
+    public static decimal KeptOnTarget(decimal? creditApplied, decimal? pointsApplied, decimal remainingReceipts)
+        => (creditApplied ?? 0m) + (pointsApplied ?? 0m) + remainingReceipts;
 
     public async Task<ReversalOutcome> PrecheckAsync(Guid paymentId, string type, string source)
     {
@@ -105,7 +114,7 @@ public class ReversalService : IReversalService
             var removedIds = removed.Select(a => a.Id).ToHashSet();
             var remaining = row.Applications.Where(a => !removedIds.Contains(a.Id)).ToList();
             var newPaid = row.Id == target.Id
-                ? (row.CreditApplied ?? 0m) + remaining.Sum(a => a.AmountApplied)
+                ? KeptOnTarget(row.CreditApplied, row.PointsApplied, remaining.Sum(a => a.AmountApplied))
                 : Math.Max(0m, row.AmountPaid - removed.Sum(a => a.AmountApplied));
             newPaid = Math.Min(newPaid, row.AmountPaid);
             reversed += row.AmountPaid - newPaid;

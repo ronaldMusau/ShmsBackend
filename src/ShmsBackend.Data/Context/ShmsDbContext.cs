@@ -564,6 +564,7 @@ public class ShmsDbContext : DbContext
             entity.Property(e => e.DepositAmount).HasColumnType("decimal(18,2)");
             entity.Property(e => e.ServiceChargeAmount).HasColumnType("decimal(18,2)");
             entity.Property(e => e.CreditApplied).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.PointsApplied).HasColumnType("decimal(18,2)");
             entity.Property(e => e.RequestedDistributionAmount).HasColumnType("decimal(18,2)");
             entity.HasOne(e => e.Tenant).WithMany().HasForeignKey(e => e.TenantId).OnDelete(DeleteBehavior.Restrict);
             entity.HasOne(e => e.House).WithMany().HasForeignKey(e => e.HouseId).OnDelete(DeleteBehavior.Restrict);

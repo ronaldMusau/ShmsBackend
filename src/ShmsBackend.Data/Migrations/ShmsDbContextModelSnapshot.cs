@@ -2257,6 +2257,9 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<string>("PhoneNumber")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<decimal?>("PointsApplied")
+                        .HasColumnType("decimal(18,2)");
+
                     b.Property<string>("RedemptionReference")
                         .HasColumnType("nvarchar(max)");
 

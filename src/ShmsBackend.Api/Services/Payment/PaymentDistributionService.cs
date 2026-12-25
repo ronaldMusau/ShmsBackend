@@ -49,6 +49,37 @@ public class PaymentDistributionService : IPaymentDistributionService
         return setting?.ServiceCharge ?? 0;
     }
 
+    /// <summary>M-Pesa money landing on a month: one application per prompt (receipt now, or attached when it arrives).</summary>
+    private void RecordMpesaPart(PaymentRecord row, decimal amount, string? receiptNumber, string? checkoutRequestId)
+    {
+        if (!string.IsNullOrEmpty(receiptNumber)) row.MpesaReceiptNumber = receiptNumber;
+        row.PaymentMethod = PaymentMethod.Mpesa;
+        row.PaidAt = DateTime.UtcNow;
+        _context.PaymentApplications.Add(new PaymentApplication
+        {
+            PaymentId = row.Id,
+            MpesaReceiptNumber = receiptNumber ?? string.Empty,
+            AmountApplied = amount,
+            CheckoutRequestId = checkoutRequestId,
+            AppliedAt = DateTime.UtcNow
+        });
+    }
+
+    /// <summary>
+    /// Points landing on a month: counted in PointsApplied. The month is marked as paid by points only when nothing else
+    /// paid it, so M-Pesa money already on it keeps it an M-Pesa month (its receipts can still be checked and reversed).
+    /// </summary>
+    private static void RecordPointsPart(PaymentRecord row, decimal amount, string redemptionReference)
+    {
+        var paidBefore = row.AmountPaid - amount;
+        row.PointsApplied = (row.PointsApplied ?? 0m) + amount;
+        row.RedemptionReference = redemptionReference;
+        if (paidBefore <= 0m) row.PaymentMethod = PaymentMethod.PointsRedemption;
+        row.PaidAt = DateTime.UtcNow;
+        // Service charge is a transaction fee on real (M-Pesa) payments — points carry none.
+        if (string.IsNullOrEmpty(row.MpesaReceiptNumber) && paidBefore <= 0m) row.ServiceChargeAmount = 0m;
+    }
+
     public async Task<List<(int month, int year, decimal applied)>> DistributePaymentAsync(
         Guid tenantId, Guid houseId, decimal excessAmount, int tenancyCycle,
         string? receiptNumber = null, string? checkoutRequestId = null, Guid? excludePaymentId = null,
@@ -61,6 +92,11 @@ public class PaymentDistributionService : IPaymentDistributionService
 
         var remaining = excessAmount;
         var itemized = new List<(int month, int year, decimal applied)>();
+        // M-Pesa money: a receipt, or a prompt recorded before its receipt arrived (automatically, receipt to follow).
+        // Either way each month it lands on gets an application for its prompt, so the late receipt can be attached to
+        // it and reconciliation and reversals can see it. Points are recorded separately (PointsApplied).
+        var isMpesaMoney = string.IsNullOrEmpty(redemptionReference)
+            && (!string.IsNullOrEmpty(receiptNumber) || !string.IsNullOrEmpty(checkoutRequestId));
         var currentDate = DateTime.UtcNow;
 
         var existingUnpaid = await _context.Payments
@@ -93,26 +129,11 @@ public class PaymentDistributionService : IPaymentDistributionService
             row.PaymentStatus = row.Balance <= 0
                 ? PaymentTransactionStatus.Paid
                 : PaymentTransactionStatus.PartiallyPaid;
-            if (!string.IsNullOrEmpty(receiptNumber) && applyAmount > 0)
-            {
-                row.MpesaReceiptNumber = receiptNumber;
-                row.PaidAt = DateTime.UtcNow;
-                _context.PaymentApplications.Add(new PaymentApplication
-                {
-                    PaymentId = row.Id,
-                    MpesaReceiptNumber = receiptNumber,
-                    AmountApplied = applyAmount,
-                    CheckoutRequestId = checkoutRequestId,
-                    AppliedAt = DateTime.UtcNow
-                });
-            }
+            if (isMpesaMoney && applyAmount > 0)
+                RecordMpesaPart(row, applyAmount, receiptNumber, checkoutRequestId);
             else if (!string.IsNullOrEmpty(redemptionReference) && applyAmount > 0)
             {
-                row.RedemptionReference = redemptionReference;
-                row.PaymentMethod = PaymentMethod.PointsRedemption;
-                row.PaidAt = DateTime.UtcNow;
-                // Service charge is a transaction fee on real (M-Pesa) payments — points carry none.
-                if (string.IsNullOrEmpty(row.MpesaReceiptNumber)) row.ServiceChargeAmount = 0m;
+                RecordPointsPart(row, applyAmount, redemptionReference);
                 // do NOT create a PaymentApplication row here — that entity is receipt-specific;
                 // the RewardTransaction ledger is the audit trail for redemptions.
             }
@@ -164,27 +185,10 @@ public class PaymentDistributionService : IPaymentDistributionService
                 existingMonthRow.PaymentStatus = existingMonthRow.Balance <= 0
                     ? PaymentTransactionStatus.Paid
                     : PaymentTransactionStatus.PartiallyPaid;
-                if (!string.IsNullOrEmpty(receiptNumber) && applyAmount > 0)
-                {
-                    existingMonthRow.MpesaReceiptNumber = receiptNumber;
-                    existingMonthRow.PaidAt = DateTime.UtcNow;
-                    _context.PaymentApplications.Add(new PaymentApplication
-                    {
-                        PaymentId = existingMonthRow.Id,
-                        MpesaReceiptNumber = receiptNumber,
-                        AmountApplied = applyAmount,
-                        CheckoutRequestId = checkoutRequestId,
-                        AppliedAt = DateTime.UtcNow
-                    });
-                }
+                if (isMpesaMoney && applyAmount > 0)
+                    RecordMpesaPart(existingMonthRow, applyAmount, receiptNumber, checkoutRequestId);
                 else if (!string.IsNullOrEmpty(redemptionReference) && applyAmount > 0)
-                {
-                    existingMonthRow.RedemptionReference = redemptionReference;
-                    existingMonthRow.PaymentMethod = PaymentMethod.PointsRedemption;
-                    existingMonthRow.PaidAt = DateTime.UtcNow;
-                    // Service charge is a transaction fee on real (M-Pesa) payments — points carry none.
-                    if (string.IsNullOrEmpty(existingMonthRow.MpesaReceiptNumber)) existingMonthRow.ServiceChargeAmount = 0m;
-                }
+                    RecordPointsPart(existingMonthRow, applyAmount, redemptionReference);
                 remaining -= applyAmount;
                 itemized.Add((cursorMonth, cursorYear, applyAmount));
             }
@@ -223,28 +227,10 @@ public class PaymentDistributionService : IPaymentDistributionService
                     UpdatedAt = DateTime.UtcNow
                 };
                 _context.Payments.Add(newPayment);
-                if (!string.IsNullOrEmpty(receiptNumber) && applyAmount > 0)
-                {
-                    newPayment.MpesaReceiptNumber = receiptNumber;
-                    newPayment.PaymentMethod = PaymentMethod.Mpesa;
-                    newPayment.PaidAt = DateTime.UtcNow;
-                    _context.PaymentApplications.Add(new PaymentApplication
-                    {
-                        PaymentId = newPayment.Id,
-                        MpesaReceiptNumber = receiptNumber,
-                        AmountApplied = applyAmount,
-                        CheckoutRequestId = checkoutRequestId,
-                        AppliedAt = DateTime.UtcNow
-                    });
-                }
+                if (isMpesaMoney && applyAmount > 0)
+                    RecordMpesaPart(newPayment, applyAmount, receiptNumber, checkoutRequestId);
                 else if (!string.IsNullOrEmpty(redemptionReference) && applyAmount > 0)
-                {
-                    newPayment.RedemptionReference = redemptionReference;
-                    newPayment.PaymentMethod = PaymentMethod.PointsRedemption;
-                    newPayment.PaidAt = DateTime.UtcNow;
-                    // Service charge is a transaction fee on real (M-Pesa) payments — points carry none.
-                    newPayment.ServiceChargeAmount = 0m;
-                }
+                    RecordPointsPart(newPayment, applyAmount, redemptionReference);
                 remaining -= applyAmount;
                 itemized.Add((cursorMonth, cursorYear, applyAmount));
             }

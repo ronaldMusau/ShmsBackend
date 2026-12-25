@@ -26,6 +26,10 @@ public class ReconciliationScanner
     private record Att(string Source, string Checkout, string Status, string? Desc, string? Receipt, DateTime? ProcessedAt, DateTime CreatedAt, Guid? PaymentId, bool PaymentSettled, bool PaymentDeleted, decimal? Prompted = null);
     private record PayInfo(Guid TenantId, string Name, string? House);
 
+    /// <summary>What a month's recorded payment is explained by: its M-Pesa receipts, credit and points.</summary>
+    public static decimal Explained(decimal receipts, decimal? creditApplied, decimal? pointsApplied)
+        => receipts + (creditApplied ?? 0m) + (pointsApplied ?? 0m);
+
     public async Task<ScanResult> ScanAsync(DateTime start, DateTime end)
     {
         var now = DateTime.UtcNow;
@@ -38,7 +42,7 @@ public class ReconciliationScanner
             .Select(p => new
             {
                 p.Id, p.Amount, p.AmountPaid, p.Balance, p.PaymentStatus, p.PaymentMethod, p.MpesaReceiptNumber, p.CheckoutRequestId,
-                p.TenantId, p.CreatedAt, p.PaidAt, p.Month, p.Year, p.CreditApplied, p.RedemptionReference,
+                p.TenantId, p.CreatedAt, p.PaidAt, p.Month, p.Year, p.CreditApplied, p.PointsApplied, p.RedemptionReference,
                 AppliedSum = p.Applications.Sum(a => (decimal?)a.AmountApplied) ?? 0m,
                 AppCount = p.Applications.Count()
             }).ToListAsync();
@@ -56,11 +60,13 @@ public class ReconciliationScanner
                 issues.Add(new ReconciliationController.Issue("AmountMismatch", "High", "Rent payment", label, p.Amount,
                     $"Amount {p.Amount:N2} minus paid {p.AmountPaid:N2} should leave {(p.Amount - p.AmountPaid):N2}, but the balance is {p.Balance:N2}.", p.CreatedAt, p.Id, p.CheckoutRequestId));
 
-            // Credit from an earlier overpayment and points redemptions legitimately make up part of what was paid, so they are allowed for.
-            var explained = p.AppliedSum + (p.CreditApplied ?? 0m);
-            if (p.AppCount > 0 && p.PaymentMethod == PaymentMethod.Mpesa && Math.Abs(explained - p.AmountPaid) > Tolerance && paidish.Contains(p.PaymentStatus) && p.RedemptionReference == null)
+            // Credit from an earlier overpayment and points redemptions legitimately make up part of what was paid, so they
+            // are allowed for. A month paid partly with points and partly by M-Pesa is checked too: its M-Pesa part must
+            // still add up.
+            var explained = Explained(p.AppliedSum, p.CreditApplied, p.PointsApplied);
+            if (p.AppCount > 0 && Math.Abs(explained - p.AmountPaid) > Tolerance && paidish.Contains(p.PaymentStatus))
                 issues.Add(new ReconciliationController.Issue("AmountMismatch", "High", "Rent payment", label, p.AmountPaid,
-                    $"M-Pesa receipts applied add up to {p.AppliedSum:N2}{((p.CreditApplied ?? 0m) > 0 ? $" plus credit {p.CreditApplied:N2}" : "")}, but the payment says {p.AmountPaid:N2} was paid.", p.PaidAt ?? p.CreatedAt, p.Id, p.CheckoutRequestId));
+                    $"M-Pesa receipts applied add up to {p.AppliedSum:N2}{((p.CreditApplied ?? 0m) > 0 ? $" plus credit {p.CreditApplied:N2}" : "")}{((p.PointsApplied ?? 0m) > 0 ? $" plus points {p.PointsApplied:N2}" : "")}, but the payment says {p.AmountPaid:N2} was paid.", p.PaidAt ?? p.CreatedAt, p.Id, p.CheckoutRequestId));
 
             if (p.AmountPaid > p.Amount + Tolerance && p.PaymentStatus != PaymentTransactionStatus.Cancelled)
                 issues.Add(new ReconciliationController.Issue("AmountMismatch", "Medium", "Rent payment", label, p.AmountPaid,

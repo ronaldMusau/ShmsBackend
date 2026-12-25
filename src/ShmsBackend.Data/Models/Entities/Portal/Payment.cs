@@ -54,6 +54,12 @@ public class Payment : ISoftDelete
     public decimal? DepositAmount { get; set; }
     public decimal? ServiceChargeAmount { get; set; }
     public decimal? CreditApplied { get; set; }
+    /// <summary>
+    /// How much of AmountPaid on this month came from points redemptions. With CreditApplied and the M-Pesa receipts
+    /// (Applications) it explains every shilling paid, so a month paid partly with points and partly by M-Pesa can have
+    /// its M-Pesa part reversed or checked without touching the points.
+    /// </summary>
+    public decimal? PointsApplied { get; set; }
     public decimal? RequestedDistributionAmount { get; set; }
 
     // Payment details

@@ -93,20 +93,22 @@ public class PaymentService : IPaymentService
     // tier stay at 0. Saved by the caller.
     public async Task EnsureServiceChargeAsync(PaymentRecord payment, decimal? payingAmount = null)
     {
-        if (!string.IsNullOrEmpty(payment.RedemptionReference) && string.IsNullOrEmpty(payment.MpesaReceiptNumber)) return;
+        // Every M-Pesa prompt carries the service charge for the amount it asks for, while a band covers that amount.
+        // Only M-Pesa prompts come here (points redemptions never do), so a month that was partly paid with points
+        // still gets the charge on its next prompt. (25 Dec 2026: a KES 1 prompt on a month with a redemption went out
+        // without its KES 2 charge because a redemption on the row used to skip this.)
+        payment.ServiceChargeAmount = await GetServiceChargeAsync(ServiceChargeBase(payment, payingAmount));
+    }
 
-        // The service charge is a per-transaction fee: it is looked up from the amount being prompted (the typed
-        // amount), not from the whole rent. Recomputed on every typed-amount push so a small payment never leaves
-        // a different charge behind for a later one on the same row.
-        if (payingAmount.HasValue && payingAmount.Value > 0m)
-        {
-            payment.ServiceChargeAmount = await GetServiceChargeAsync(payingAmount.Value);
-            return;
-        }
-
-        // No typed amount: the push is for what the row still owes, so that is the amount the charge keys on.
-        var prompted = payment.Balance > 0m ? payment.Balance : payment.Amount;
-        payment.ServiceChargeAmount = await GetServiceChargeAsync(prompted);
+    /// <summary>
+    /// The amount the service charge band is looked up on: the typed amount for this prompt, otherwise what the row still
+    /// owes. A per-transaction fee, recomputed on every push so a small payment never leaves a different charge behind
+    /// for a later one on the same row. Nothing else on the row (a points redemption, an earlier receipt) changes it.
+    /// </summary>
+    public static decimal ServiceChargeBase(PaymentRecord payment, decimal? payingAmount)
+    {
+        if (payingAmount.HasValue && payingAmount.Value > 0m) return payingAmount.Value;
+        return payment.Balance > 0m ? payment.Balance : payment.Amount;
     }
 
     public async Task<PaymentRecord> CreateInitialPaymentAsync(Guid tenantId, Guid houseId, string phoneNumber)

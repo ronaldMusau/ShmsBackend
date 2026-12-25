@@ -246,7 +246,8 @@ public class ReceiptsController : ControllerBase
 
     private static ReceiptData BuildReceiptData(Payment payment, string callerRole, decimal mpesaApplied)
     {
-        var pointsPart = ReceiptSplit.PointsPart(payment.AmountPaid, mpesaApplied, payment.CreditApplied, payment.RedemptionReference);
+        // The points on this month as recorded when they were redeemed; older months (before PointsApplied) are worked out.
+        var pointsPart = payment.PointsApplied ?? ReceiptSplit.PointsPart(payment.AmountPaid, mpesaApplied, payment.CreditApplied, payment.RedemptionReference);
         var receiptNumber = !string.IsNullOrWhiteSpace(payment.MpesaReceiptNumber)
             ? payment.MpesaReceiptNumber!
             : !string.IsNullOrWhiteSpace(payment.RedemptionReference)
@@ -274,12 +275,26 @@ public class ReceiptsController : ControllerBase
             CreditApplied = payment.CreditApplied,
             AmountPaid = payment.AmountPaid,
             Balance = payment.Balance,
-            PaymentMethod = payment.PaymentMethod?.ToString(),
+            PaymentMethod = MethodLabel(payment.PaymentMethod, pointsPart, mpesaApplied),
             MpesaReceiptNumber = payment.MpesaReceiptNumber,
             MpesaPaid = pointsPart > 0 ? mpesaApplied : null,
             PointsRedeemed = pointsPart > 0 ? pointsPart : null,
             RedemptionReference = pointsPart > 0 ? payment.RedemptionReference : null,
             Status = payment.PaymentStatus.ToString()
+        };
+    }
+
+    /// <summary>How the month was paid, in words: "M-Pesa", "Points", or both when it was paid partly each way.</summary>
+    internal static string? MethodLabel(PaymentMethod? method, decimal pointsPart, decimal mpesaApplied)
+    {
+        if (pointsPart > 0 && mpesaApplied > 0) return "Points and M-Pesa";
+        if (pointsPart > 0) return "Points";
+        return method switch
+        {
+            PaymentMethod.Mpesa => "M-Pesa",
+            PaymentMethod.PointsRedemption => "Points",
+            null => null,
+            _ => method.ToString()
         };
     }
 

@@ -107,7 +107,9 @@ public class RewardService : IRewardService
         if (settings == null || !settings.IsGlobalEnabled || tenant.House.Flat == null || !tenant.House.Flat.RewardEnabled)
             return new RedeemPointsResult { Success = false, Message = "Rewards redemption is currently unavailable for this property." };
 
-        if (pointsToRedeem <= 0 || pointsToRedeem > tenant.PointsBalance)
+        if (pointsToRedeem <= 0)
+            return new RedeemPointsResult { Success = false, Message = "Enter the number of points to redeem (more than 0)." };
+        if (pointsToRedeem > tenant.PointsBalance)
             return new RedeemPointsResult { Success = false, Message = "Insufficient points." };
 
         // Whole shillings only (rule, 24 Dec 2026): the KES is rounded down to the shilling and only the points worth

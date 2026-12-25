@@ -1042,11 +1042,17 @@ public class PaymentController : ControllerBase
             .Select(a => new
             {
                 a.Id,
-                a.MpesaReceiptNumber,
+                // a payment recorded before its receipt arrived (receipt to follow) has no number yet
+                MpesaReceiptNumber = a.MpesaReceiptNumber == "" ? "Receipt to follow" : a.MpesaReceiptNumber,
                 a.AmountApplied,
                 a.AppliedAt
             })
             .ToListAsync();
+        // Points redeemed on this month are part of what was paid, so they are listed with the receipts.
+        var pointsOn = await _context.Payments.Where(p => p.Id == id && p.RedemptionReference != null && p.PointsApplied > 0)
+            .Select(p => new { Id = Guid.Empty, MpesaReceiptNumber = p.RedemptionReference + " (points)", AmountApplied = p.PointsApplied!.Value, AppliedAt = p.PaidAt ?? p.UpdatedAt })
+            .FirstOrDefaultAsync();
+        if (pointsOn != null) applications.Add(pointsOn);
 
         return Ok(new { success = true, data = applications });
     }
