@@ -21,10 +21,14 @@ public class FlatSettingsRulesTests
         => FlatSettingsRules.Problem(day, null, null).Should().Contain("Rent due day");
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(30)]
-    public void Grace_period_outside_1_to_24_months_is_refused(int months)
+    [InlineData(-1)]
+    [InlineData(25)]
+    public void Grace_period_outside_0_to_24_months_is_refused(int months)
         => FlatSettingsRules.Problem(null, months, null).Should().Contain("grace period");
+
+    [Fact]
+    public void Grace_period_of_0_means_none_and_is_allowed()
+        => FlatSettingsRules.Problem(null, 0, null).Should().BeNull();
 
     [Theory]
     [InlineData(0)]

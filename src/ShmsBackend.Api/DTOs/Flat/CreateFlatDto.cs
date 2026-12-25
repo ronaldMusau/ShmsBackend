@@ -44,7 +44,8 @@ public class CreateFlatDto
     public Guid? AgentId { get; set; }
 
     public int RentDueDay { get; set; } = 5;
-    public int BillableGracePeriodMonths { get; set; } = 3;
+    /// <summary>Months a new tenant cannot be billed for complaints. Blank or 0 = no grace period (the default).</summary>
+    public int? BillableGracePeriodMonths { get; set; }
     public int VacateNoticeDeadlineDay { get; set; } = 15;
     public bool SitDeposit { get; set; } = false;
     public bool RewardEnabled { get; set; } = false;

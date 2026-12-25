@@ -9,7 +9,8 @@ public static class FlatSettingsRules
     public static string? Problem(int? rentDueDay, int? billableGracePeriodMonths, int? vacateNoticeDeadlineDay)
     {
         if (rentDueDay is < 1 or > 28) return "Rent due day must be between 1 and 28.";
-        if (billableGracePeriodMonths is < 1 or > 24) return "The billable grace period must be between 1 and 24 months.";
+        // 0 (left blank) = no grace period: tenants can be billed for complaints from their first month.
+        if (billableGracePeriodMonths is < 0 or > 24) return "The billable grace period must be between 0 and 24 months (0 or blank means none).";
         if (vacateNoticeDeadlineDay is < 1 or > 28) return "The vacate notice deadline must be a day between 1 and 28.";
         return null;
     }

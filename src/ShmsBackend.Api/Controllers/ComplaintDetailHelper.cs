@@ -128,7 +128,7 @@ public static class ComplaintDetailHelper
             TenantName = tenant != null ? $"{tenant.FirstName} {tenant.LastName}" : "-",
             HouseNumber = house != null ? house.HouseNumber : "-",
             FlatName = flat != null ? flat.FlatName : "-",
-            BillableGracePeriodMonths = flat?.BillableGracePeriodMonths ?? 3,
+            BillableGracePeriodMonths = flat?.BillableGracePeriodMonths ?? 0,
             IsWithinGracePeriod = viewerRole == "Management" ? (bool?)withinGracePeriod : null,
             LandlordName = landlord != null ? $"{landlord.FirstName} {landlord.LastName}" : "-",
             complaint.IsBillable,

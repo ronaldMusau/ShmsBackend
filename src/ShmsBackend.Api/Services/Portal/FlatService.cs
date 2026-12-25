@@ -34,6 +34,11 @@ public class FlatService
 
     public async Task<object> CreateAsync(CreateFlatDto dto)
     {
+        // Same settings rules as an edit (grace 0-24, blank = none; due/notice days).
+        var settingsProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.Problem(dto.RentDueDay, dto.BillableGracePeriodMonths, dto.VacateNoticeDeadlineDay);
+        if (settingsProblem != null)
+            throw new InvalidOperationException(settingsProblem);
+
         var exists = await _context.Flats
             .AnyAsync(f => f.FlatName == dto.FlatName);
         if (exists)
@@ -53,7 +58,7 @@ public class FlatService
             Ward = dto.Ward,
             LandlordId = dto.LandlordId,
             RentDueDay = dto.RentDueDay,
-            BillableGracePeriodMonths = dto.BillableGracePeriodMonths,
+            BillableGracePeriodMonths = dto.BillableGracePeriodMonths ?? 0,
             VacateNoticeDeadlineDay = dto.VacateNoticeDeadlineDay,
             SitDeposit = dto.SitDeposit,
             RewardEnabled = dto.RewardEnabled,
