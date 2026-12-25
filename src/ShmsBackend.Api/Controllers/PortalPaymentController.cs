@@ -544,10 +544,18 @@ public class PortalPaymentController : ControllerBase
             })
             .ToListAsync();
         // Points redeemed on this month are part of what was paid, so they are listed with the receipts.
-        var pointsOn = await _context.Payments.Where(p => p.Id == id && p.RedemptionReference != null && p.PointsApplied > 0)
-            .Select(p => new { Id = Guid.Empty, MpesaReceiptNumber = p.RedemptionReference + " (points)", AmountApplied = p.PointsApplied!.Value, AppliedAt = p.PaidAt ?? p.UpdatedAt })
+        // read the plain columns, then build the line here (a constant id in the database query does not read back)
+        var pointsRow = await _context.Payments.Where(p => p.Id == id && p.RedemptionReference != null && p.PointsApplied > 0)
+            .Select(p => new { p.RedemptionReference, p.PointsApplied, p.PaidAt, p.UpdatedAt })
             .FirstOrDefaultAsync();
-        if (pointsOn != null) applications.Add(pointsOn);
+        if (pointsRow != null)
+            applications.Add(new
+            {
+                Id = Guid.Empty,
+                MpesaReceiptNumber = $"{pointsRow.RedemptionReference} (points)",
+                AmountApplied = pointsRow.PointsApplied!.Value,
+                AppliedAt = pointsRow.PaidAt ?? pointsRow.UpdatedAt
+            });
 
         return Ok(new { success = true, data = applications });
     }
