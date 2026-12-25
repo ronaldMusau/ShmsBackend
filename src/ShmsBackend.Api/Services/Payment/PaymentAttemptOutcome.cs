@@ -34,23 +34,40 @@ public static class AttemptStatuses
     public static readonly TimeSpan PromptLife = TimeSpan.FromSeconds(90);
 
     /// <summary>
+    /// How long an unanswered prompt waits for M-Pesa to give a real answer. A prompt past its life on the phone is called
+    /// "unanswered" (pay again) only once M-Pesa has actually been asked and said it has nothing: if our checks were refused
+    /// (rate limited) or failed, we do not know whether the PIN was entered, so it stays "confirming". If M-Pesa never gives
+    /// a real answer, after this long the prompt is treated as unanswered anyway, so a tenant is never locked out for long.
+    /// (25 Dec 2026: a paid KES 1 prompt was called "expired, pay again" while every check was being rate limited.)
+    /// </summary>
+    public static readonly TimeSpan UnansweredCap = TimeSpan.FromMinutes(5);
+
+    /// <summary>
     /// Whether an open attempt still stops a new prompt. Only attempts with a sign of payment keep blocking for the whole
     /// <see cref="OpenWindow"/>: M-Pesa said it was paid (PaidAtMpesa), or a success callback arrived and is held for
-    /// M-Pesa's confirmation. A prompt with no answer at all blocks only while it can still be paid on the phone
-    /// (<see cref="PromptLife"/>). It is still asked about in the background for the whole window; if M-Pesa later says
-    /// it was paid, it is recorded, or flagged as a possible second charge if a newer payment already settled the bill.
-    /// Keep in step with <see cref="BlocksNewPromptSql"/>.
+    /// M-Pesa's confirmation. A prompt with no answer blocks while it can still be paid on the phone (<see cref="PromptLife"/>)
+    /// and after that until M-Pesa really answers that it has nothing (the attempt is then marked
+    /// <see cref="CallbackLogMarks.NoAnswer"/>), or <see cref="UnansweredCap"/> passes. It is still asked about in the
+    /// background for the whole window; if M-Pesa later says it was paid, it is recorded, or flagged as a possible second
+    /// charge if a newer payment already settled the bill. Keep in step with <see cref="BlocksNewPromptSql"/>.
     /// </summary>
     public static bool BlocksNewPrompt(string? status, string? resultDesc, DateTime? processedAt, DateTime createdAtUtc, DateTime nowUtc)
     {
         if (processedAt != null || createdAtUtc <= nowUtc - OpenWindow) return false;
         if (status == PaidAtMpesa) return true;
         if (status == Unconfirmed && resultDesc == CallbackLogMarks.Held) return true;
-        return (status == Processing || status == Unconfirmed) && createdAtUtc > nowUtc - PromptLife;
+        if (status != Processing && status != Unconfirmed) return false;
+        if (createdAtUtc > nowUtc - PromptLife) return true;
+        return createdAtUtc > nowUtc - UnansweredCap && resultDesc != CallbackLogMarks.NoAnswer;
     }
 
-    /// <summary>The two cut-offs the database queries use for <see cref="BlocksNewPrompt"/>: (open since, still payable since).</summary>
-    public static (DateTime OpenSince, DateTime LiveSince) BlocksNewPromptSql(DateTime nowUtc) => (nowUtc - OpenWindow, nowUtc - PromptLife);
+    /// <summary>
+    /// The cut-offs the database queries use for <see cref="BlocksNewPrompt"/>: (open since, still payable since, still
+    /// waiting for M-Pesa's answer since). An unanswered Processing/Unconfirmed attempt blocks when
+    /// CreatedAt &gt; LiveSince, or CreatedAt &gt; AskedSince and ResultDesc is not <see cref="CallbackLogMarks.NoAnswer"/>.
+    /// </summary>
+    public static (DateTime OpenSince, DateTime LiveSince, DateTime AskedSince) BlocksNewPromptSql(DateTime nowUtc)
+        => (nowUtc - OpenWindow, nowUtc - PromptLife, nowUtc - UnansweredCap);
 }
 
 public enum AttemptOutcomeKind
@@ -90,8 +107,10 @@ public static class PaymentAttemptOutcome
     public static AttemptOutcome Describe(
         string? attemptStatus, string? resultCode, DateTime createdAtUtc, DateTime nowUtc, string? receipt = null, string? resultDesc = null)
     {
-        // Past the prompt's life with no answer and no sign of payment: the person may pay again (the new prompt is allowed).
-        var expiredUnanswered = nowUtc - createdAtUtc >= AttemptStatuses.PromptLife && resultDesc != CallbackLogMarks.Held;
+        // Unanswered (the person may pay again) only once M-Pesa really said it has nothing (the attempt is marked NoAnswer),
+        // or it never answered at all within UnansweredCap. Until then it is still confirming: the PIN may have been entered.
+        var expiredUnanswered = resultDesc != CallbackLogMarks.Held
+            && (resultDesc == CallbackLogMarks.NoAnswer || nowUtc - createdAtUtc >= AttemptStatuses.UnansweredCap);
         var code = (resultCode ?? string.Empty).Trim();
 
         switch (attemptStatus)
@@ -175,7 +194,8 @@ public static class PaymentAttemptOutcome
     private static AttemptOutcome NoAnswer() =>
         new(AttemptOutcomeKind.NoAnswer,
             "M-Pesa did not answer this prompt and it has expired, so it can no longer be paid. You can pay again. If money did leave your account, it will be recorded automatically and we will notify you.",
-            true, true);
+            // Not final: M-Pesa is still asked in the background, and a later "paid" must reach a screen still showing this.
+            false, true);
 
     private static AttemptOutcome Confirming() =>
         new(AttemptOutcomeKind.Confirming,

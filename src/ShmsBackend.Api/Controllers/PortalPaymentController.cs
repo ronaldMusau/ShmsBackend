@@ -127,11 +127,26 @@ public class PortalPaymentController : ControllerBase
             : await _paymentService.GetOwedThroughMonthAsync(
                 userId, activeVacate.HouseId, activeVacate.TenancyCycle, activeVacate.VacateMonth, activeVacate.VacateYear);
 
+        // A prompt still being confirmed with M-Pesa (it blocks a new one), so the Pay Rent screen can pick it up again after
+        // a reload instead of showing an empty form. Its status comes from GET /api/payments/status/{checkoutRequestId}.
+        var openAttempt = await _context.PaymentCheckoutAttempts.AsNoTracking()
+            .Where(a => a.ProcessedAt == null && a.CreatedAt > now - ShmsBackend.Api.Services.Payment.AttemptStatuses.OpenWindow
+                        && a.Payment!.TenantId == userId && !a.Payment.IsDeleted
+                        && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing
+                            || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed
+                            || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa))
+            .OrderByDescending(a => a.CreatedAt)
+            .Select(a => new { a.CheckoutRequestId, a.AttemptStatus, a.ResultDesc, a.ProcessedAt, a.CreatedAt })
+            .FirstOrDefaultAsync();
+        var openCheckoutRequestId = openAttempt != null
+            && ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPrompt(openAttempt.AttemptStatus, openAttempt.ResultDesc, openAttempt.ProcessedAt, openAttempt.CreatedAt, now)
+            ? openAttempt.CheckoutRequestId : null;
+
         if (payment == null)
         {
             if (vacateOwed != null)
-                return Ok(new { success = true, data = (object?)null, message = "No payment due this month.", vacateOwed });
-            return Ok(new { success = true, data = (object?)null, message = "No payment due this month." });
+                return Ok(new { success = true, data = (object?)null, message = "No payment due this month.", vacateOwed, openCheckoutRequestId });
+            return Ok(new { success = true, data = (object?)null, message = "No payment due this month.", openCheckoutRequestId });
         }
 
         var data = new
@@ -149,8 +164,8 @@ public class PortalPaymentController : ControllerBase
         };
 
         if (vacateOwed != null)
-            return Ok(new { success = true, data, vacateOwed });
-        return Ok(new { success = true, data });
+            return Ok(new { success = true, data, vacateOwed, openCheckoutRequestId });
+        return Ok(new { success = true, data, openCheckoutRequestId });
     }
 
     // GET /api/portalpayments/house/{houseId}/current-status — agent views current-month payment status for a house
@@ -208,13 +223,13 @@ public class PortalPaymentController : ControllerBase
                 return BadRequest(new { success = false, message = "Your account is read-only until your move-in month arrives." });
 
             // A prompt that may still be paid, or that shows a sign of payment, blocks a new one: a second prompt could charge twice.
-            // One with no answer stops blocking once it has expired on the phone (AttemptStatuses.BlocksNewPrompt).
-            var (openSince, liveSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
+            // One with no answer stops blocking once M-Pesa has really said it has nothing (AttemptStatuses.BlocksNewPrompt).
+            var (openSince, liveSince, askedSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
             var existingProcessing = await _context.PaymentCheckoutAttempts
                 .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == userId && !a.Payment.IsDeleted
                          && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
                              || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
-                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)))
+                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && (a.CreatedAt > liveSince || (a.CreatedAt > askedSince && (a.ResultDesc == null || a.ResultDesc != ShmsBackend.Api.Services.Payment.CallbackLogMarks.NoAnswer))))))
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
                 return BadRequest(new { success = false, stillConfirming = true, message = "A payment is still being confirmed with M-Pesa. Please do not pay again. We will notify you as soon as it is confirmed." });

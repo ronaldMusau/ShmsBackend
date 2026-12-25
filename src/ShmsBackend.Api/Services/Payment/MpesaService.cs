@@ -118,6 +118,41 @@ public class MpesaService : IMpesaService
     private readonly SemaphoreSlim _tokenLock = new(1, 1);
     private static readonly System.Text.RegularExpressions.Regex SafaricomPhone = new(@"^254(7|1)\d{8}$");
 
+    /// <summary>ResultDesc of a status check M-Pesa answered with an error (not a real answer): "no answer yet".</summary>
+    public const string NotAvailableYet = "Status not available yet";
+
+    // M-Pesa allows about 30 status checks a minute with a burst of 3 ("Spike arrest"). Every caller in the app (the
+    // automatic check, the recorder, callback confirmation, reconciliation) shares one queue that spaces the checks out,
+    // and after a 429 everyone pauses, so one busy moment cannot use up the allowance and leave a paid prompt unchecked.
+    private static readonly object QuerySlotLock = new();
+    private static DateTime _nextQuerySlotUtc = DateTime.MinValue;
+    internal static readonly TimeSpan QuerySpacing = TimeSpan.FromMilliseconds(2100);
+    internal static readonly TimeSpan RateLimitPause = TimeSpan.FromSeconds(15);
+    /// <summary>A check that would have to queue longer than this is answered "rate limited" at once instead of waiting.</summary>
+    internal static readonly TimeSpan MaxQueueWait = TimeSpan.FromSeconds(6);
+
+    /// <summary>Takes the next free slot, or returns null when the queue is too long (or paused after a 429).</summary>
+    private static TimeSpan? ReserveQuerySlot()
+    {
+        lock (QuerySlotLock)
+        {
+            var now = DateTime.UtcNow;
+            var slot = _nextQuerySlotUtc > now ? _nextQuerySlotUtc : now;
+            if (slot - now > MaxQueueWait) return null;
+            _nextQuerySlotUtc = slot + QuerySpacing;
+            return slot - now;
+        }
+    }
+
+    private static void PauseQueriesAfterRateLimit()
+    {
+        lock (QuerySlotLock)
+        {
+            var until = DateTime.UtcNow + RateLimitPause;
+            if (until > _nextQuerySlotUtc) _nextQuerySlotUtc = until;
+        }
+    }
+
     public MpesaService(
         IOptions<MpesaConfig> config,
         ILogger<MpesaService> logger,
@@ -289,6 +324,14 @@ public class MpesaService : IMpesaService
                 CheckoutRequestID = checkoutRequestId
             };
 
+            var wait = ReserveQuerySlot();
+            if (wait == null)
+            {
+                _logger.LogInformation("STK query for {CheckoutRequestId} not sent: waiting out M-Pesa's rate limit", checkoutRequestId);
+                return new STKQueryResponse { CheckoutRequestID = checkoutRequestId, ResultDesc = "RATE_LIMITED" };
+            }
+            if (wait.Value > TimeSpan.Zero) await Task.Delay(wait.Value);
+
             var client = _httpClientFactory.CreateClient("Mpesa");
             var request = new HttpRequestMessage(HttpMethod.Post,
                 $"{_config.BaseUrl}/mpesa/stkpushquery/v1/query");
@@ -306,13 +349,14 @@ public class MpesaService : IMpesaService
             {
                 _logger.LogWarning("STK query for {CheckoutRequestId} not final yet (HTTP {Status}): {Body}",
                     checkoutRequestId, (int)response.StatusCode, content.Length > 300 ? content[..300] : content);
-                return new STKQueryResponse { CheckoutRequestID = checkoutRequestId, ResultDesc = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests ? "RATE_LIMITED" : "Status not available yet" };
+                if (response.StatusCode == System.Net.HttpStatusCode.TooManyRequests) PauseQueriesAfterRateLimit();
+                return new STKQueryResponse { CheckoutRequestID = checkoutRequestId, ResultDesc = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests ? "RATE_LIMITED" : NotAvailableYet };
             }
 
             var result = JsonSerializer.Deserialize<STKQueryResponse>(content,
                 new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
-            return result ?? new STKQueryResponse { CheckoutRequestID = checkoutRequestId, ResultDesc = "Status not available yet" };
+            return result ?? new STKQueryResponse { CheckoutRequestID = checkoutRequestId, ResultDesc = NotAvailableYet };
         }
         catch (Exception ex)
         {

@@ -14,8 +14,10 @@ public class PromptCheckPlanTests
     [InlineData(10, null, true)]      // first check
     [InlineData(25, 10, false)]       // asked 10 s ago
     [InlineData(30, 20, true)]        // 20 s since last check
-    [InlineData(120, 30, false)]      // past 90 s: every minute
-    [InlineData(120, 60, true)]
+    [InlineData(120, 10, false)]      // until the 5-minute cap: every 20 s, so an expired prompt gets M-Pesa's real answer fast
+    [InlineData(120, 20, true)]
+    [InlineData(400, 30, false)]      // past 5 min: every minute
+    [InlineData(400, 60, true)]
     [InlineData(900, 120, false)]     // past 10 min: every 5 minutes
     [InlineData(900, 300, true)]
     public void IsDue_follows_the_schedule(int ageSeconds, int? sinceLastSeconds, bool expected)

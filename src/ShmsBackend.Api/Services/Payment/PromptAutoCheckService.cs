@@ -31,12 +31,16 @@ public static class PromptCheckPlan
     public static readonly TimeSpan CallbackGrace = TimeSpan.FromSeconds(90);
     public static readonly TimeSpan FirstCheckAfter = TimeSpan.FromSeconds(10);
 
-    /// <summary>Asks about 10 s after the prompt, then every 20 s for the first 90 s, every minute up to 10 minutes, then every 5 minutes.</summary>
+    /// <summary>
+    /// Asks about 10 s after the prompt, then every 20 s until <see cref="AttemptStatuses.UnansweredCap"/> (so a prompt past
+    /// its life gets M-Pesa's real answer quickly and the payer is not kept waiting), every minute up to 10 minutes, then
+    /// every 5 minutes.
+    /// </summary>
     public static bool IsDue(TimeSpan age, TimeSpan? sinceLastCheck)
     {
         if (age < FirstCheckAfter) return false;
         if (age > AttemptStatuses.OpenWindow) return false; // M-Pesa can no longer be asked; the accountants are told instead
-        var every = age < CallbackGrace ? TimeSpan.FromSeconds(20)
+        var every = age < AttemptStatuses.UnansweredCap ? TimeSpan.FromSeconds(20)
                   : age < TimeSpan.FromMinutes(10) ? TimeSpan.FromMinutes(1)
                   : TimeSpan.FromMinutes(5);
         return sinceLastCheck == null || sinceLastCheck.Value >= every;
@@ -72,6 +76,21 @@ public static class PromptCheckPlan
         if (code == "0") return age >= CallbackGrace ? PromptAnswer.PaidMarkNow : PromptAnswer.PaidWaitForCallback;
         return PromptAnswer.NotPaid;
     }
+
+    /// <summary>
+    /// True when M-Pesa really answered the status check (HTTP 200 with a body), as opposed to refusing it (rate limited),
+    /// failing it, or answering with an error page. Only a real "nothing yet" past the prompt's life lets a prompt be
+    /// called unanswered: a refused or failed check tells us nothing about whether the PIN was entered.
+    /// </summary>
+    public static bool IsRealAnswer(STKQueryResponse r) =>
+        r.ResultDesc != "RATE_LIMITED" && r.ResultDesc != MpesaService.NotAvailableYet;
+
+    /// <summary>
+    /// Whether an expired prompt may now be called unanswered (the payer told they can pay again): M-Pesa really said it
+    /// has nothing after the prompt's life, or it has not managed to answer at all within <see cref="AttemptStatuses.UnansweredCap"/>.
+    /// </summary>
+    public static bool MayCallUnanswered(bool realNoAnswerAfterLife, TimeSpan age) =>
+        realNoAnswerAfterLife || age >= AttemptStatuses.UnansweredCap;
 }
 
 /// <summary>
@@ -84,11 +103,13 @@ public static class PromptCheckPlan
 public class PromptAutoCheckService : BackgroundService
 {
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(10);
-    private const int MaxQueriesPerTick = 5;
+    private const int MaxQueriesPerTick = 4;
 
     private readonly IServiceProvider _sp;
     private readonly ILogger<PromptAutoCheckService> _log;
     private readonly Dictionary<string, DateTime> _lastChecked = new();
+    /// <summary>Prompts M-Pesa really answered "nothing yet" for after their life on the phone: only these may be called unanswered early.</summary>
+    private readonly HashSet<string> _realNoAnswerAfterLife = new();
 
     public PromptAutoCheckService(IServiceProvider sp, ILogger<PromptAutoCheckService> log) { _sp = sp; _log = log; }
 
@@ -154,10 +175,13 @@ public class PromptAutoCheckService : BackgroundService
         // forget prompts that are no longer open
         var openIds = open.Select(o => o.Checkout).Concat(confirmedOnce.Select(o => o.Checkout)).Concat(heldIds).ToHashSet();
         foreach (var k in _lastChecked.Keys.Where(k => !openIds.Contains(k)).ToList()) _lastChecked.Remove(k);
+        _realNoAnswerAfterLife.RemoveWhere(k => !openIds.Contains(k));
 
+        // Young prompts first: someone is usually on the payment screen. Old ones (asked every few minutes for 3 days) wait.
         var due = open.Where(o => !string.IsNullOrEmpty(o.Checkout)
                                   && PromptCheckPlan.IsDue(now - o.Created, _lastChecked.TryGetValue(o.Checkout, out var last) ? now - last : null))
-            .OrderBy(o => _lastChecked.TryGetValue(o.Checkout, out var l) ? l : DateTime.MinValue)
+            .OrderBy(o => now - o.Created < TimeSpan.FromMinutes(10) ? 0 : 1)
+            .ThenBy(o => _lastChecked.TryGetValue(o.Checkout, out var l) ? l : DateTime.MinValue)
             .Take(MaxQueriesPerTick).ToList();
 
         var first = true;
@@ -235,11 +259,23 @@ public class PromptAutoCheckService : BackgroundService
             try
             {
                 var r = await mpesa.QuerySTKStatusAsync(o.Checkout);
-                switch (PromptCheckPlan.Interpret(r.ResultCode, r.ResultDesc, DateTime.UtcNow - o.Created))
+                var age = DateTime.UtcNow - o.Created;
+                switch (PromptCheckPlan.Interpret(r.ResultCode, r.ResultDesc, age))
                 {
                     case PromptAnswer.RateLimited:
                         _log.LogWarning("M-Pesa is rate limiting status checks; the rest wait for the next round");
                         return;
+                    case PromptAnswer.NoAnswer:
+                        if (PromptCheckPlan.IsRealAnswer(r) && age >= AttemptStatuses.PromptLife)
+                            _realNoAnswerAfterLife.Add(o.Checkout);
+                        break;
+                    case PromptAnswer.PaidWaitForCallback:
+                        // Record the sign of payment at once (quietly: the callback usually follows within seconds and
+                        // settles it, and says "payment received"). Once PaidAtMpesa the prompt can never be called
+                        // "expired, pay again", and a second "paid" a minute later records it if the callback never comes.
+                        if (await MarkPaidAtMpesaAsync(db, o.Checkout, ct))
+                            _log.LogInformation("M-Pesa says prompt {Checkout} was paid; marked PaidAtMpesa while the callback is on its way", o.Checkout);
+                        break;
                     case PromptAnswer.NotPaid:
                         if (await healer.CloseAttemptAsync(o.Checkout, r.ResultCode!, r.ResultDesc ?? string.Empty))
                         {
@@ -298,7 +334,8 @@ public class PromptAutoCheckService : BackgroundService
     private static readonly TimeSpan AnnounceWithin = TimeSpan.FromHours(1);
 
     /// <summary>
-    /// A prompt that expired with no answer from M-Pesa no longer blocks a new one (AttemptStatuses.BlocksNewPrompt). The payer
+    /// A prompt that expired with no answer from M-Pesa no longer blocks a new one (AttemptStatuses.BlocksNewPrompt), once
+    /// M-Pesa has really said it has nothing (or never answered within AttemptStatuses.UnansweredCap). The payer
     /// may have left the screen after being told "we will notify you", so they (and the staff member who sent it) are told once
     /// that it was not confirmed and they can pay again. The attempt is marked in the same conditional update that claims the
     /// notice, so it is sent once even across restarts, and never over a callback or a "paid" answer landing at the same moment.
@@ -310,7 +347,7 @@ public class PromptAutoCheckService : BackgroundService
         var sp = scope.ServiceProvider;
         var db = sp.GetRequiredService<ShmsDbContext>();
         var now = DateTime.UtcNow;
-        var (openSince, liveSince) = AttemptStatuses.BlocksNewPromptSql(now);
+        var (openSince, liveSince, _) = AttemptStatuses.BlocksNewPromptSql(now);
         var announceSince = now - AnnounceWithin;
         const string held = CallbackLogMarks.Held, marked = CallbackLogMarks.NoAnswer;
         string unconfirmed = AttemptStatuses.Unconfirmed, processing = AttemptStatuses.Processing;
@@ -320,9 +357,10 @@ public class PromptAutoCheckService : BackgroundService
             .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.CreatedAt <= liveSince
                         && (a.AttemptStatus == processing || a.AttemptStatus == unconfirmed)
                         && (a.ResultDesc == null || (a.ResultDesc != held && a.ResultDesc != marked)))
-            .Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.Payment!.TenantId }).Take(10).ToListAsync(ct);
+            .OrderBy(a => a.CreatedAt).Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.Payment!.TenantId }).Take(50).ToListAsync(ct);
         foreach (var a in rent)
         {
+            if (!PromptCheckPlan.MayCallUnanswered(_realNoAnswerAfterLife.Contains(a.CheckoutRequestId), now - a.CreatedAt)) continue;
             var n = await db.PaymentCheckoutAttempts.IgnoreQueryFilters()
                 .Where(x => x.CheckoutRequestId == a.CheckoutRequestId && x.ProcessedAt == null
                             && (x.AttemptStatus == processing || x.AttemptStatus == unconfirmed)
@@ -342,9 +380,10 @@ public class PromptAutoCheckService : BackgroundService
             .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.CreatedAt <= liveSince
                         && (a.AttemptStatus == processing || a.AttemptStatus == unconfirmed)
                         && (a.ResultDesc == null || (a.ResultDesc != held && a.ResultDesc != marked)))
-            .Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.ComplaintId, a.Amount, a.PaidBy, a.InitiatedByAdminId }).Take(10).ToListAsync(ct);
+            .OrderBy(a => a.CreatedAt).Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.ComplaintId, a.Amount, a.PaidBy, a.InitiatedByAdminId }).Take(50).ToListAsync(ct);
         foreach (var a in cmp)
         {
+            if (!PromptCheckPlan.MayCallUnanswered(_realNoAnswerAfterLife.Contains(a.CheckoutRequestId), now - a.CreatedAt)) continue;
             var n = await db.ComplaintCheckoutAttempts
                 .Where(x => x.CheckoutRequestId == a.CheckoutRequestId && x.ProcessedAt == null
                             && (x.AttemptStatus == processing || x.AttemptStatus == unconfirmed)
@@ -368,9 +407,10 @@ public class PromptAutoCheckService : BackgroundService
             .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.CreatedAt <= liveSince
                         && (a.AttemptStatus == processing || a.AttemptStatus == unconfirmed)
                         && (a.ResultDesc == null || (a.ResultDesc != held && a.ResultDesc != marked)))
-            .Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.VacateSettlementId, a.InitiatedByUserId }).Take(10).ToListAsync(ct);
+            .OrderBy(a => a.CreatedAt).Select(a => new { a.CheckoutRequestId, a.CreatedAt, a.VacateSettlementId, a.InitiatedByUserId }).Take(50).ToListAsync(ct);
         foreach (var a in vac)
         {
+            if (!PromptCheckPlan.MayCallUnanswered(_realNoAnswerAfterLife.Contains(a.CheckoutRequestId), now - a.CreatedAt)) continue;
             var n = await db.VacateCheckoutAttempts
                 .Where(x => x.CheckoutRequestId == a.CheckoutRequestId && x.ProcessedAt == null
                             && (x.AttemptStatus == processing || x.AttemptStatus == unconfirmed)

@@ -79,12 +79,12 @@ public class PaymentController : ControllerBase
                     return StatusCode(403, new { success = false, message = "You are not authorized to initiate payments for this flat." });
             }
 
-            var (openSince, liveSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
+            var (openSince, liveSince, askedSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
             var existingProcessing = await _context.PaymentCheckoutAttempts
                 .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == dto.TenantId && !a.Payment.IsDeleted
                          && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
                              || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
-                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)))
+                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && (a.CreatedAt > liveSince || (a.CreatedAt > askedSince && (a.ResultDesc == null || a.ResultDesc != ShmsBackend.Api.Services.Payment.CallbackLogMarks.NoAnswer))))))
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
                 return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
@@ -287,12 +287,12 @@ public class PaymentController : ControllerBase
 
             // Checked before the row is reset below — clearing CheckoutRequestId/RequestedDistributionAmount under a
             // push that's still in flight would misroute its callback.
-            var (openSince, liveSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
+            var (openSince, liveSince, askedSince) = ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPromptSql(DateTime.UtcNow);
             var existingProcessing = await _context.PaymentCheckoutAttempts
                 .Where(a => a.ProcessedAt == null && a.CreatedAt > openSince && a.Payment!.TenantId == payment.TenantId && !a.Payment.IsDeleted
                          && (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.PaidAtMpesa
                              || (a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed && a.ResultDesc == ShmsBackend.Api.Services.Payment.CallbackLogMarks.Held)
-                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && a.CreatedAt > liveSince)))
+                             || ((a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Processing || a.AttemptStatus == ShmsBackend.Api.Services.Payment.AttemptStatuses.Unconfirmed) && (a.CreatedAt > liveSince || (a.CreatedAt > askedSince && (a.ResultDesc == null || a.ResultDesc != ShmsBackend.Api.Services.Payment.CallbackLogMarks.NoAnswer))))))
                 .FirstOrDefaultAsync();
             if (existingProcessing != null)
                 return BadRequest(new { success = false, stillConfirming = true, message = "A payment for this tenant is still being confirmed with M-Pesa. Do not send another prompt. Check Reconciliation if it stays unresolved." });
@@ -490,6 +490,83 @@ public class PaymentController : ControllerBase
     }
 
     private static string CapText(string value, int max) => value.Length <= max ? value : value[..max];
+
+    /// <summary>
+    /// GET /api/payments/open-prompt?tenantId= | complaintId= | vacateRequestId= | settlementId=
+    /// The newest M-Pesa prompt that is still being confirmed (it blocks a new one) for a tenant's rent, a complaint charge
+    /// or a vacate settlement, so a payment screen that was closed or reloaded can show it again instead of an empty form.
+    /// Returns only the prompt id; its status comes from the usual status endpoint. Same access rules as those screens:
+    /// a tenant only their own, a landlord only their tenants, an agent only flats they are assigned to, staff any.
+    /// </summary>
+    [HttpGet("open-prompt")]
+    [Authorize]
+    public async Task<IActionResult> GetOpenPrompt([FromQuery] Guid? tenantId, [FromQuery] Guid? complaintId,
+        [FromQuery] Guid? vacateRequestId, [FromQuery] Guid? settlementId)
+    {
+        if (new[] { tenantId, complaintId, vacateRequestId, settlementId }.Count(x => x.HasValue) != 1)
+            return BadRequest(new { success = false, message = "Give exactly one of tenantId, complaintId, vacateRequestId or settlementId." });
+
+        var role = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        var me = Guid.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var myId) ? myId : Guid.Empty;
+        var now = DateTime.UtcNow;
+        var openSince = now - AttemptStatuses.OpenWindow;
+        string? checkout = null;
+
+        async Task<bool> MaySee(Guid ownerTenantId, Guid landlordId, Guid flatId) => role switch
+        {
+            "Tenant" => ownerTenantId == me,
+            "Landlord" => landlordId == me,
+            "Agent" => await _context.AgentFlats.AnyAsync(a => a.AgentId == me && a.FlatId == flatId),
+            "SuperAdmin" or "Admin" or "Secretary" or "Manager" or "Accountant" => true,
+            _ => false
+        };
+
+        if (tenantId.HasValue)
+        {
+            var t = await _context.Tenants.IgnoreQueryFilters().AsNoTracking().Where(x => x.Id == tenantId.Value)
+                .Select(x => new { x.Id, FlatId = x.House != null ? x.House.FlatId : Guid.Empty, LandlordId = x.House != null && x.House.Flat != null ? x.House.Flat.LandlordId : Guid.Empty })
+                .FirstOrDefaultAsync();
+            if (t == null) return NotFound(new { success = false, message = "Tenant not found." });
+            if (!await MaySee(t.Id, t.LandlordId, t.FlatId)) return Forbid();
+            var a = await _context.PaymentCheckoutAttempts.AsNoTracking()
+                .Where(x => x.ProcessedAt == null && x.CreatedAt > openSince && x.Payment!.TenantId == t.Id && !x.Payment.IsDeleted
+                            && (x.AttemptStatus == AttemptStatuses.Processing || x.AttemptStatus == AttemptStatuses.Unconfirmed || x.AttemptStatus == AttemptStatuses.PaidAtMpesa))
+                .OrderByDescending(x => x.CreatedAt)
+                .Select(x => new { x.CheckoutRequestId, x.AttemptStatus, x.ResultDesc, x.ProcessedAt, x.CreatedAt }).FirstOrDefaultAsync();
+            if (a != null && AttemptStatuses.BlocksNewPrompt(a.AttemptStatus, a.ResultDesc, a.ProcessedAt, a.CreatedAt, now)) checkout = a.CheckoutRequestId;
+        }
+        else if (complaintId.HasValue)
+        {
+            var c = await _context.Complaints.AsNoTracking().Where(x => x.Id == complaintId.Value)
+                .Select(x => new { x.TenantId, x.LandlordId, x.FlatId }).FirstOrDefaultAsync();
+            if (c == null) return NotFound(new { success = false, message = "Complaint not found." });
+            if (!await MaySee(c.TenantId, c.LandlordId, c.FlatId)) return Forbid();
+            var a = await _context.ComplaintCheckoutAttempts.AsNoTracking()
+                .Where(x => x.ComplaintId == complaintId.Value && x.ProcessedAt == null && x.CreatedAt > openSince
+                            && (x.AttemptStatus == AttemptStatuses.Processing || x.AttemptStatus == AttemptStatuses.Unconfirmed || x.AttemptStatus == AttemptStatuses.PaidAtMpesa))
+                .OrderByDescending(x => x.CreatedAt)
+                .Select(x => new { x.CheckoutRequestId, x.AttemptStatus, x.ResultDesc, x.ProcessedAt, x.CreatedAt }).FirstOrDefaultAsync();
+            if (a != null && AttemptStatuses.BlocksNewPrompt(a.AttemptStatus, a.ResultDesc, a.ProcessedAt, a.CreatedAt, now)) checkout = a.CheckoutRequestId;
+        }
+        else
+        {
+            var settlements = await _context.VacateSettlements.AsNoTracking()
+                .Where(x => !x.IsVoided && (settlementId.HasValue ? x.Id == settlementId.Value : x.VacateRequestId == vacateRequestId!.Value))
+                .Select(x => new { x.Id, x.TenantId, x.LandlordId, x.FlatId }).ToListAsync();
+            if (settlements.Count == 0)
+                return Ok(new { success = true, data = (object?)null });
+            if (!await MaySee(settlements[0].TenantId, settlements[0].LandlordId, settlements[0].FlatId)) return Forbid();
+            var ids = settlements.Select(x => x.Id).ToList();
+            var a = await _context.VacateCheckoutAttempts.AsNoTracking()
+                .Where(x => ids.Contains(x.VacateSettlementId) && x.ProcessedAt == null && x.CreatedAt > openSince
+                            && (x.AttemptStatus == AttemptStatuses.Processing || x.AttemptStatus == AttemptStatuses.Unconfirmed || x.AttemptStatus == AttemptStatuses.PaidAtMpesa))
+                .OrderByDescending(x => x.CreatedAt)
+                .Select(x => new { x.CheckoutRequestId, x.AttemptStatus, x.ResultDesc, x.ProcessedAt, x.CreatedAt }).FirstOrDefaultAsync();
+            if (a != null && AttemptStatuses.BlocksNewPrompt(a.AttemptStatus, a.ResultDesc, a.ProcessedAt, a.CreatedAt, now)) checkout = a.CheckoutRequestId;
+        }
+
+        return Ok(new { success = true, data = checkout == null ? null : new { checkoutRequestId = checkout } });
+    }
 
     // GET /api/payments/status/{checkoutRequestId} — poll payment status
     [HttpGet("status/{checkoutRequestId}")]
