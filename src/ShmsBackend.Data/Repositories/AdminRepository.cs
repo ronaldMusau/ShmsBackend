@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
@@ -45,6 +45,13 @@ public class AdminRepository : Repository<Admin>, IAdminRepository
         return await _dbSet
             .Where(a => a.Email.ToLower() == email.ToLower())
             .Select(a => a.UserType)
+            .ToListAsync();
+    }
+
+    public async Task<List<Admin>> GetAllByEmailAsync(string email)
+    {
+        return await _dbSet
+            .Where(a => a.Email.ToLower() == email.ToLower())
             .ToListAsync();
     }
 

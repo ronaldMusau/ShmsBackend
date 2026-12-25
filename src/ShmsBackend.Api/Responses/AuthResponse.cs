@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using ShmsBackend.Data.Enums;
 
 namespace ShmsBackend.Api.Models.Responses;
@@ -26,4 +26,16 @@ public class AuthResponse
     public bool RequiresEnrolment { get; set; }
     /// <summary>Shown exactly once, right after the authenticator is activated. Never stored in readable form.</summary>
     public List<string>? RecoveryCodes { get; set; }
+    /// <summary>
+    /// Set only when no role was sent and the password opens more than one staff account on that page: no code is sent and
+    /// nothing else is filled; the page shows "Which account?" and signs in again with the chosen role.
+    /// </summary>
+    public List<StaffAccountChoice>? AccountChoices { get; set; }
+}
+
+/// <summary>One staff account the password opened (only those are ever listed).</summary>
+public class StaffAccountChoice
+{
+    public UserType UserType { get; set; }
+    public string FirstName { get; set; } = string.Empty;
 }

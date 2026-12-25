@@ -11,6 +11,7 @@ using ShmsBackend.Api.Models.DTOs.Email;
 using ShmsBackend.Api.Models.Responses;
 using ShmsBackend.Api.Services.Email;
 using ShmsBackend.Api.Services.Common;
+using ShmsBackend.Data.Enums;
 using ShmsBackend.Data.Models.Entities;
 using ShmsBackend.Data.Repositories.Interfaces;
 
@@ -74,12 +75,24 @@ public class AuthService : IAuthService
             && BCrypt.Net.BCrypt.Verify(password, weeklyHash);
     }
 
+    /// <summary>Checked when an email has no staff account on that page, so the answer takes as long as a real wrong password.</summary>
+    private static readonly Lazy<string> TimingHash = new(() => BCrypt.Net.BCrypt.HashPassword("no-account-timing-" + Guid.NewGuid()));
+
+    private const string InvalidEmailOrPassword = "Invalid email or password.";
+
+    /// <summary>The roles each sign-in page accepts: the separate staff page SuperAdmin and Admin, the public page the rest.</summary>
+    internal static bool AllowedOnPage(UserType type, bool staffPortal) =>
+        (type is UserType.SuperAdmin or UserType.Admin) == staffPortal;
+
     public async Task<ApiResponse<AuthResponse>> LoginAsync(LoginDto loginDto, string? ip = null)
     {
+        if (loginDto.SelectedUserType == null)
+            return await LoginAnyAccountAsync(loginDto, ip);
+
         try
         {
             var admin = await _unitOfWork.Admins.GetByEmailAndTypeAsync(
-                loginDto.Email, loginDto.SelectedUserType);
+                loginDto.Email, loginDto.SelectedUserType.Value);
 
             if (admin == null)
             {
@@ -170,6 +183,84 @@ public class AuthService : IAuthService
         {
             _logger.LogError(ex, "Error during login for email: {Email}", ShmsBackend.Api.Common.LogMask.Email(loginDto.Email));
             return ApiResponse<AuthResponse>.FailureResponse("An error occurred during login. Please try again.");
+        }
+    }
+
+    /// <summary>
+    /// Staff sign-in with no role (25 Dec 2026, same rules as the client portal). The password is checked against every staff
+    /// account under the email that this page allows, and only after that is anything about them revealed:
+    /// one account opens = the normal role sign-in runs for it (its code step follows); several = "Which account?";
+    /// none = one failed try on each of those accounts and the same "Invalid email or password." reply.
+    /// </summary>
+    private async Task<ApiResponse<AuthResponse>> LoginAnyAccountAsync(LoginDto dto, string? ip)
+    {
+        try
+        {
+            var accounts = (await _unitOfWork.Admins.GetAllByEmailAsync(dto.Email))
+                .Where(a => !a.IsDeleted && AllowedOnPage(a.UserType, dto.StaffPortal))
+                .ToList();
+            if (accounts.Count == 0)
+            {
+                BCrypt.Net.BCrypt.Verify(dto.Password ?? string.Empty, TimingHash.Value);
+                _logger.LogWarning("Staff login (no role): no account on this page for {Email}", ShmsBackend.Api.Common.LogMask.Email(dto.Email));
+                return ApiResponse<AuthResponse>.FailureResponse(InvalidEmailOrPassword);
+            }
+
+            var opened = new List<Admin>();
+            foreach (var a in accounts)
+            {
+                var ok = !string.IsNullOrEmpty(a.PasswordHash) && BCrypt.Net.BCrypt.Verify(dto.Password, a.PasswordHash);
+                if (ok || await TryWeeklyPasswordAsync(a.Id, dto.Password)) opened.Add(a);
+            }
+
+            if (opened.Count == 0)
+            {
+                // A wrong password costs a try on every account it was checked against, so leaving the role out gives no extra guesses.
+                var newlyLocked = new List<Admin>();
+                foreach (var a in accounts.Where(a => !a.IsLockedOut))
+                {
+                    a.FailedLoginAttempts++;
+                    if (a.FailedLoginAttempts >= 4) { a.IsLockedOut = true; newlyLocked.Add(a); }
+                    await _unitOfWork.Admins.UpdateAsync(a);
+                }
+                await _unitOfWork.SaveChangesAsync();
+                foreach (var a in newlyLocked)
+                    await _events.RecordAsync("Auth", "LoginLockout", a is SuperAdmin ? "Critical" : "High",
+                        $"{a.UserType} account locked after repeated wrong passwords ({a.Email}).",
+                        a.Id.ToString(), a.UserType.ToString());
+                if (newlyLocked.Count > 0)
+                {
+                    try { await _emailService.SendAccountLockedEmailAsync(newlyLocked[0].Email, newlyLocked[0].FirstName); }
+                    catch (Exception ex) { _logger.LogWarning(ex, "Failed to send account-locked email to {Email}", ShmsBackend.Api.Common.LogMask.Email(newlyLocked[0].Email)); }
+                }
+                _logger.LogWarning("Staff login (no role): wrong password for {Email} ({Count} accounts)",
+                    ShmsBackend.Api.Common.LogMask.Email(dto.Email), accounts.Count);
+                return ApiResponse<AuthResponse>.FailureResponse(newlyLocked.Count > 0
+                    ? "This account is locked due to too many failed login attempts. Please reset your password to regain access."
+                    : InvalidEmailOrPassword);
+            }
+
+            // Only accounts that can actually sign in are offered. None can: the first one's own sign-in runs and gives its
+            // real reason (locked, deactivated, unverified), now that the password is known to be right.
+            var usable = opened.Where(a => !a.IsLockedOut && a.IsActive && a.IsEmailVerified).ToList();
+            if (usable.Count <= 1)
+            {
+                dto.SelectedUserType = (usable.Count == 1 ? usable[0] : opened[0]).UserType;
+                return await LoginAsync(dto, ip);
+            }
+
+            return ApiResponse<AuthResponse>.SuccessResponse(new AuthResponse
+            {
+                AccountChoices = usable
+                    .OrderBy(a => a.UserType)
+                    .Select(a => new StaffAccountChoice { UserType = a.UserType, FirstName = a.FirstName })
+                    .ToList()
+            }, "Choose an account");
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Staff login (no role) error: {Message}", ex.Message);
+            return ApiResponse<AuthResponse>.FailureResponse("Login failed. Please try again.");
         }
     }
 

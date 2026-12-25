@@ -63,7 +63,10 @@ public class AuthController : ControllerBase
 
         // SuperAdmin and Admin sign in only on the separate staff page, everyone else only on the public page. The
         // refusal looks exactly like a wrong password, so the public page never reveals that those roles exist.
-        var privileged = loginDto.SelectedUserType is ShmsBackend.Data.Enums.UserType.SuperAdmin or ShmsBackend.Data.Enums.UserType.Admin;
+        // With no role (25 Dec 2026) the service only looks at the roles this page allows, so the page decides which rule applies.
+        var privileged = loginDto.SelectedUserType.HasValue
+            ? loginDto.SelectedUserType is ShmsBackend.Data.Enums.UserType.SuperAdmin or ShmsBackend.Data.Enums.UserType.Admin
+            : loginDto.StaffPortal;
         var refused = privileged != loginDto.StaffPortal;
         if (!refused && privileged)
         {
@@ -77,7 +80,7 @@ public class AuthController : ControllerBase
                 if (ShmsBackend.Api.Services.Security.PrivilegedIpRule.ShouldReport(cache, ip))
                     await HttpContext.RequestServices.GetRequiredService<ShmsBackend.Api.Services.Security.ISecurityEventService>().RecordAsync(
                         "Access", "PrivilegedIpRefused", "High",
-                        $"A {loginDto.SelectedUserType} sign-in for {loginDto.Email} was refused because address {ip} is not on the allowed list.", null, null, ip);
+                        $"A {(loginDto.SelectedUserType?.ToString() ?? "staff")} sign-in for {loginDto.Email} was refused because address {ip} is not on the allowed list.", null, null, ip);
             }
         }
         var result = refused
@@ -86,7 +89,7 @@ public class AuthController : ControllerBase
         // A correct password only leads to the code step, so only failures count here; the real sign-in is
         // recorded when the code is verified.
         if (!result.Success)
-            await _guard.OnLoginAsync(ip, Request.Headers.UserAgent.ToString(), loginDto.Email, false, loginDto.SelectedUserType.ToString());
+            await _guard.OnLoginAsync(ip, Request.Headers.UserAgent.ToString(), loginDto.Email, false, loginDto.SelectedUserType?.ToString());
         if (!result.Success)
         {
             return Unauthorized(result);
