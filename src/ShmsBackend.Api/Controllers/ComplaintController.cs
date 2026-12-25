@@ -293,7 +293,7 @@ public class ComplaintController : ControllerBase
         if (withinGracePeriod)
         {
             if (dto.BillableTarget == "Tenant")
-                return BadRequest(new { success = false, message = "Billable target must be 'Management' during the tenant's protected grace period." });
+                return BadRequest(new { success = false, message = "This tenant is within their protected grace period, so this can only be billed to the landlord." });
             billableTarget = "Management";
         }
         else
