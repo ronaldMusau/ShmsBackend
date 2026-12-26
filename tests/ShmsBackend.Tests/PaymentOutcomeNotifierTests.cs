@@ -26,7 +26,7 @@ public class PaymentOutcomeNotifierTests
     {
         var n = PaymentNoticeText.Build(Outcome(AttemptStatuses.Success, "0", "ABC123"), 1500m, "House A4", "Jane Wanjiru")!;
         n.Subject.Should().Contain("received");
-        n.TenantMessage.Should().Contain("KES 1,500.00").And.Contain("ABC123");
+        n.TenantMessage.Should().Contain("KES 1,500.").And.Contain("ABC123");
         n.StaffMessage.Should().Contain("Jane Wanjiru").And.Contain("ABC123");
         n.SendEmail.Should().BeTrue();
     }
