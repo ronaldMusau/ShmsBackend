@@ -1279,6 +1279,10 @@ public class VacateController : ControllerBase
         if (await _context.VacateAppeals.AnyAsync(a => a.VacateRequestId == id))
             return BadRequest(new { success = false, message = "You have already submitted an appeal for this request." });
 
+        // An appeal is for amounts not yet paid. Once the settlement is paid the matter is closed (26 Dec 2026).
+        if (await _context.VacateSettlements.AnyAsync(s => s.VacateRequestId == id && !s.IsVoided && s.PaidAt != null))
+            return BadRequest(new { success = false, message = "This settlement has already been paid, so it can no longer be appealed." });
+
         if (dto.Lines == null || !dto.Lines.Any())
             return BadRequest(new { success = false, message = "Select at least one line to appeal." });
 
