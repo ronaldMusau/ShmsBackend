@@ -240,6 +240,15 @@ public class EmailService : IEmailService
             GetAccountLockedTemplate(firstName));
     }
 
+    public async Task<bool> SendAppPinResetEmailAsync(string toEmail, string firstName, string? userId)
+    {
+        var palette = await ResolveEmailPaletteAsync(userId, true);
+        SetPalette(palette);
+        SetCompanyContext(await GetOrCreateCompanySettingsAsync());
+        _logger.LogInformation("Sending app PIN reset email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
+        return await SendEmail(toEmail, "Your Romah app PIN was reset", GetAppPinResetTemplate(firstName));
+    }
+
     public async Task<bool> SendLoginCodeEmailAsync(string toEmail, string firstName, string code, int validMinutes)
     {
         var palette = await ResolveEmailPaletteAsync(null, false);
@@ -1376,6 +1385,23 @@ public class EmailService : IEmailService
 {SmallNote("If you did not try to sign in, we recommend resetting your password as a precaution.")}";
 
         return WrapInLayout("Security Alert — Account Locked", inner);
+    }
+
+    // ── App PIN Reset Template ──────────────────────────────────────────────
+
+    private string GetAppPinResetTemplate(string firstName)
+    {
+        var inner = $@"
+{H2($"App PIN reset, {firstName}")}
+{Para($"The PIN for your <strong style='color:{ColourGold};'>Romah</strong> phone app was reset by Romah Estates management, and the app was signed out.")}
+{GoldBox($@"
+  <p style='color:{ColourTextMuted};font-size:12px;letter-spacing:1px;margin:0 0 8px 0;'>WHAT TO DO</p>
+  <p style='margin:0;font-size:15px;color:{ColourTextSec};'>Open the app, sign in with your email and password, then choose a new PIN.</p>
+")}
+{Divider()}
+{SmallNote("If you did not ask for this, contact Romah Estates management and change your password.")}";
+
+        return WrapInLayout("App PIN reset — Romah Estates", inner);
     }
 
     // ── Account Deactivated Template ────────────────────────────────────────

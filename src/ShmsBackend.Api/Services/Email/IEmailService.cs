@@ -14,6 +14,8 @@ public interface IEmailService
     Task<bool> SendConfirmNewEmailAsync(string toEmail, string firstName, string confirmationLink);
     Task<bool> SendExplorerWelcomeEmailAsync(string toEmail, string firstName, string loginUrl);
     Task<bool> SendAccountLockedEmailAsync(string toEmail, string firstName);
+    /// <summary>Always sent (security): staff reset this person's phone app PIN.</summary>
+    Task<bool> SendAppPinResetEmailAsync(string toEmail, string firstName, string? userId);
     /// <summary>Always sent (security): a sign-in from a browser or phone this account has never used.</summary>
     Task<bool> SendNewDeviceSignInEmailAsync(string toEmail, string firstName, NewDeviceSignInEmail details, string? userId, bool isPortalUser);
     Task<bool> SendWeeklyPasswordEmailAsync(string toEmail, string firstName, string password);

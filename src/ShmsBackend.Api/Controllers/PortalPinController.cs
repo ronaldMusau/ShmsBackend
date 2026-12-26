@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using ShmsBackend.Api.Helpers;
 using ShmsBackend.Api.Services.Auth;
+using ShmsBackend.Api.Services.Email;
+using ShmsBackend.Api.Services.Notifications;
 using ShmsBackend.Api.Services.Security;
 using ShmsBackend.Data.Context;
 
@@ -139,11 +141,19 @@ public class PortalUserPinAdminController : ControllerBase
     private readonly ISessionStore _sessions;
     private readonly ISecurityEventService _events;
 
-    public PortalUserPinAdminController(ShmsDbContext db, ISessionStore sessions, ISecurityEventService events)
+    private readonly INotificationService _notify;
+    private readonly IEmailService _email;
+    private readonly Microsoft.Extensions.Logging.ILogger<PortalUserPinAdminController> _logger;
+
+    public PortalUserPinAdminController(ShmsDbContext db, ISessionStore sessions, ISecurityEventService events,
+        INotificationService notify, IEmailService email, Microsoft.Extensions.Logging.ILogger<PortalUserPinAdminController> logger)
     {
         _db = db;
         _sessions = sessions;
         _events = events;
+        _notify = notify;
+        _email = email;
+        _logger = logger;
     }
 
     /// <summary>Finds client accounts by name, email or phone, with whether each has an app PIN.</summary>
@@ -186,6 +196,19 @@ public class PortalUserPinAdminController : ControllerBase
             $"The app PIN of {user.PortalUserType} {user.Email} was reset by staff. They were signed out and choose a new PIN when they next sign in.",
             User.FindFirstValue(ClaimTypes.NameIdentifier), User.FindFirstValue(ClaimTypes.Role),
             HttpContext.Connection.RemoteIpAddress?.ToString(), "PortalUser", id);
+
+        // The person is always told (security): in-app bell + push, and email, none of them muted by preferences.
+        // A failure to send never undoes the reset.
+        try
+        {
+            await _notify.SendForcedToUserAsync(id.ToString(),
+                "Your Romah app PIN was reset by management and the app was signed out. Sign in with your email and password, then choose a new PIN.",
+                "security", "AppPin", id.ToString());
+        }
+        catch (Exception ex) { _logger.LogWarning(ex, "App PIN reset: in-app/push notice failed for {UserId}", id); }
+        try { await _email.SendAppPinResetEmailAsync(user.Email, user.FirstName, id.ToString()); }
+        catch (Exception ex) { _logger.LogWarning(ex, "App PIN reset: email failed for {UserId}", id); }
+
         return Ok(new { success = true, message = $"{user.FirstName}'s app PIN was reset. They sign in again on their phone and choose a new PIN." });
     }
 }
