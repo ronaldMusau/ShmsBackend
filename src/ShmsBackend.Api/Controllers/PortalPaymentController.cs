@@ -54,15 +54,19 @@ public class PortalPaymentController : ControllerBase
         if (tenant == null) return Unauthorized();
 
         var allPayments = await _paymentService.GetTenantPaymentHistoryAsync(userId);
+        // Unpaid months up to this one (Nairobi) are listed too: before, a month still marked Pending (not yet picked by the
+        // daily overdue check) was left out, so the tenant saw "all caught up" while owing it (QA-4's December, 26 Dec 2026).
+        var nowKey = ShmsBackend.Api.Utilities.Eat.Today.Year * 12 + ShmsBackend.Api.Utilities.Eat.Today.Month;
         var payments = allPayments
             .Where(p => p.TenancyCycle == tenant.TenancyCycle && !p.IsDeleted
                      && (p.PaymentStatus == PaymentTransactionStatus.Paid
                          || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid
-                         || p.PaymentStatus == PaymentTransactionStatus.Overdue))
+                         || p.PaymentStatus == PaymentTransactionStatus.Overdue
+                         || (p.PaymentStatus == PaymentTransactionStatus.Pending && p.Year * 12 + p.Month <= nowKey)))
             .ToList();
 
-        var totalCollected = payments.Sum(p => p.AmountPaid); // rows here are Paid, PartiallyPaid or Overdue: all money received
-        var totalOverdue = payments.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue).Sum(p => p.Balance);
+        var totalCollected = payments.Sum(p => p.AmountPaid);
+        var totalOverdue = payments.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue || RowStatus.IsPastDue(p)).Sum(p => p.Balance);
         var totalPaidCount = payments.Count(p => p.PaymentStatus == PaymentTransactionStatus.Paid);
 
         return Ok(new
