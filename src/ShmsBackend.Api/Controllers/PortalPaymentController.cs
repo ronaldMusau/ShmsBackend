@@ -78,7 +78,7 @@ public class PortalPaymentController : ControllerBase
                 p.RentAmount,
                 p.DepositAmount,
                 p.CreditApplied,
-                Status = p.PaymentStatus.ToString(),
+                Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),
                 Method = p.PaymentMethod.ToString(),
                 p.MpesaReceiptNumber,
@@ -156,7 +156,7 @@ public class PortalPaymentController : ControllerBase
             payment.AmountPaid,
             payment.Balance,
             payment.RentAmount,
-            Status = payment.PaymentStatus.ToString(),
+            Status = RowStatus.Shown(payment.PaymentStatus, payment.Balance, payment.DueDate),
             payment.DueDate,
             payment.Month,
             payment.Year,
@@ -192,7 +192,7 @@ public class PortalPaymentController : ControllerBase
             .OrderByDescending(p => p.CreatedAt)
             .Select(p => new
             {
-                Status = p.PaymentStatus.ToString(),
+                Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 p.Amount,
                 p.AmountPaid,
                 p.Balance,
@@ -466,8 +466,11 @@ public class PortalPaymentController : ControllerBase
 
         var total = await query.CountAsync();
         var totalCollected = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid || p.PaymentStatus == PaymentTransactionStatus.Overdue).SumAsync(p => p.AmountPaid);
-        var totalPending = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid).SumAsync(p => p.Balance);
-        var totalOverdue = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue).SumAsync(p => p.Balance);
+        // Pending = owed on months not yet past their due date; overdue = owed on months past it, part-paid or not.
+        var today = ShmsBackend.Api.Utilities.Eat.Today;
+        var totalPending = await query.Where(p => (p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid) && p.DueDate >= today).SumAsync(p => p.Balance);
+        var totalOverdue = await query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue
+            || ((p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid) && p.DueDate < today)).SumAsync(p => p.Balance);
         var totalPaidCount = await query.CountAsync(p => p.PaymentStatus == PaymentTransactionStatus.Paid);
 
         var pagedPayments = await query
@@ -492,7 +495,7 @@ public class PortalPaymentController : ControllerBase
                     p.Balance,
                     p.RentAmount,
                     p.DepositAmount,
-                    Status = p.PaymentStatus.ToString(),
+                    Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                     Method = p.PaymentMethod.ToString(),
                     p.MpesaReceiptNumber,
                     p.RedemptionReference,

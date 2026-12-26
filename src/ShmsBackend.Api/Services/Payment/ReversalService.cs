@@ -122,7 +122,7 @@ public class ReversalService : IReversalService
             row.AmountPaid = newPaid;
             row.Balance = Math.Max(0m, row.Amount - newPaid);
             row.PaymentStatus = newPaid <= 0 ? (row.DueDate < ShmsBackend.Api.Utilities.Eat.Now ? PaymentTransactionStatus.Overdue : PaymentTransactionStatus.Pending)
-                : row.Balance <= 0 ? PaymentTransactionStatus.Paid : PaymentTransactionStatus.PartiallyPaid;
+                : RowStatus.After(row);
             if (remaining.Count == 0)
             {
                 row.MpesaReceiptNumber = null;

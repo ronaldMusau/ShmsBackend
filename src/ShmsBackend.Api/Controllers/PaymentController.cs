@@ -611,7 +611,7 @@ public class PaymentController : ControllerBase
                     attemptStatus = attempt.AttemptStatus,
                     resultCode = attempt.ResultCode,
                     resultDesc = attempt.ResultDesc,
-                    paymentStatus = payment.PaymentStatus.ToString(),
+                    paymentStatus = RowStatus.Shown(payment.PaymentStatus, payment.Balance, payment.DueDate),
                     paymentId = payment.Id,
                     amountPaid = payment.AmountPaid,
                     balance = payment.Balance,
@@ -650,7 +650,7 @@ public class PaymentController : ControllerBase
                 p.DepositAmount,
                 p.ServiceChargeAmount,
                 p.CreditApplied,
-                Status = p.PaymentStatus.ToString(),
+                Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),
                 Method = p.PaymentMethod?.ToString(),
                 p.MpesaReceiptNumber,
@@ -685,7 +685,7 @@ public class PaymentController : ControllerBase
                 p.Balance,
                 p.RentAmount,
                 p.ServiceChargeAmount,
-                Status = p.PaymentStatus.ToString(),
+                Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),
                 Method = p.PaymentMethod.ToString(),
                 p.MpesaReceiptNumber,
@@ -741,7 +741,7 @@ public class PaymentController : ControllerBase
                 p.Amount,
                 p.AmountPaid,
                 p.Balance,
-                Status = p.PaymentStatus.ToString(),
+                Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),
                 Method = p.PaymentMethod.ToString(),
                 p.MpesaReceiptNumber,
@@ -767,9 +767,11 @@ public class PaymentController : ControllerBase
             TenantPhoneNumber = currentTenant?.PhoneNumber,
             TotalCollected = payments.Where(p => p.Status is "Paid" or "PartiallyPaid" or "Overdue")
                 .Sum(p => p.AmountPaid),
-            TotalPending = payments.Where(p => p.Status == "Pending" || p.Status == "PartiallyPaid")
+            // Pending = owed on months not yet past their due date; overdue = owed on months past it, part-paid or not.
+            TotalPending = payments.Where(p => (p.Status == "Pending" || p.Status == "PartiallyPaid") && p.DueDate >= ShmsBackend.Api.Utilities.Eat.Today)
                 .Sum(p => (decimal)p.Balance),
-            TotalOverdue = payments.Where(p => p.Status == "Overdue")
+            TotalOverdue = payments.Where(p => p.Status == "Overdue"
+                    || ((p.Status == "Pending" || p.Status == "PartiallyPaid") && p.DueDate < ShmsBackend.Api.Utilities.Eat.Today))
                 .Sum(p => (decimal)p.Balance),
             PaymentCount = payments.Count,
             Payments = payments
@@ -925,7 +927,7 @@ public class PaymentController : ControllerBase
                 p.DepositAmount,
                 p.ServiceChargeAmount,
                 p.CreditApplied,
-                Status = p.PaymentStatus.ToString(),
+                Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),
                 Method = p.PaymentMethod.ToString(),
                 p.MpesaReceiptNumber,

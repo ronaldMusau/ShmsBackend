@@ -1037,7 +1037,7 @@ public class PaymentService : IPaymentService
             }
             else
             {
-                payment.PaymentStatus = PaymentTransactionStatus.PartiallyPaid;
+                payment.PaymentStatus = RowStatus.After(payment);   // an overdue month part-paid stays overdue
                 var house = payment.House!;
                 if (!await _context.Tenants.AnyAsync(t => t.Id == payment.TenantId && t.TenantStatus == TenantStatus.SettlingVacate))
                 {

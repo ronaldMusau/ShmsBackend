@@ -126,9 +126,7 @@ public class PaymentDistributionService : IPaymentDistributionService
             var applyAmount = Math.Min(remaining, row.Balance);
             row.AmountPaid += applyAmount;
             row.Balance = Math.Max(0, row.Amount - row.AmountPaid);
-            row.PaymentStatus = row.Balance <= 0
-                ? PaymentTransactionStatus.Paid
-                : PaymentTransactionStatus.PartiallyPaid;
+            row.PaymentStatus = RowStatus.After(row);   // an overdue month part-paid stays overdue
             if (isMpesaMoney && applyAmount > 0)
                 RecordMpesaPart(row, applyAmount, receiptNumber, checkoutRequestId);
             else if (!string.IsNullOrEmpty(redemptionReference) && applyAmount > 0)
@@ -182,9 +180,7 @@ public class PaymentDistributionService : IPaymentDistributionService
                 var applyAmount = Math.Min(remaining, existingMonthRow.Balance);
                 existingMonthRow.AmountPaid += applyAmount;
                 existingMonthRow.Balance = Math.Max(0, existingMonthRow.Amount - existingMonthRow.AmountPaid);
-                existingMonthRow.PaymentStatus = existingMonthRow.Balance <= 0
-                    ? PaymentTransactionStatus.Paid
-                    : PaymentTransactionStatus.PartiallyPaid;
+                existingMonthRow.PaymentStatus = RowStatus.After(existingMonthRow);
                 if (isMpesaMoney && applyAmount > 0)
                     RecordMpesaPart(existingMonthRow, applyAmount, receiptNumber, checkoutRequestId);
                 else if (!string.IsNullOrEmpty(redemptionReference) && applyAmount > 0)
