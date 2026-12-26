@@ -215,7 +215,7 @@ public class PromptAutoCheckService : BackgroundService
                         break;
                     case ReplayPlan.Replay:
                         var res = await scope.ServiceProvider.GetRequiredService<ConfirmedPaymentRecorder>()
-                            .RecordAsync(o.Checkout, null, null, RecordedBy.Auto);
+                            .RecordAsync(o.Checkout, null, null, RecordedBy.Auto, mpesaJustSaidPaid: r.ResultCode == "0");
                         if (res.Ok) _log.LogInformation("Held prompt {Checkout} recorded after M-Pesa confirmed it was paid", o.Checkout);
                         else _log.LogWarning("Held prompt {Checkout} could not be recorded: {Reason}. It will be asked again.", o.Checkout, res.Message);
                         break;
@@ -240,7 +240,7 @@ public class PromptAutoCheckService : BackgroundService
                 if (r.ResultDesc == "RATE_LIMITED") return;
                 if (r.ResultCode != "0") continue; // anything but a clear "paid" leaves it for the accountants
                 var res = await scope.ServiceProvider.GetRequiredService<ConfirmedPaymentRecorder>()
-                    .RecordAsync(o.Checkout, null, null, RecordedBy.Auto);
+                    .RecordAsync(o.Checkout, null, null, RecordedBy.Auto, mpesaJustSaidPaid: true);
                 if (res.Ok) _log.LogWarning("Prompt {Checkout} recorded automatically after M-Pesa confirmed it twice (receipt to follow)", o.Checkout);
                 else _log.LogWarning("Prompt {Checkout} could not be recorded automatically: {Reason}. Left for the accountants.", o.Checkout, res.Message);
             }

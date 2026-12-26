@@ -39,9 +39,22 @@ public class ConfirmedPaymentRecorder
     public ConfirmedPaymentRecorder(ShmsDbContext db, IMpesaService mpesa, IPaymentService payments, ISecurityEventService events)
     { _db = db; _mpesa = mpesa; _payments = payments; _events = events; }
 
+    private sealed record MpesaAnswer(string? ResultCode, string? ResultDesc);
+
+    private async Task<MpesaAnswer> QueryAsync(string cid)
+    {
+        var r = await _mpesa.QuerySTKStatusAsync(cid);
+        return new MpesaAnswer(r.ResultCode, r.ResultDesc);
+    }
+
     private static string Cut(string? v, int max) => string.IsNullOrEmpty(v) ? "" : (v.Length <= max ? v : v[..max]);
 
-    public async Task<RecordResult> RecordAsync(string checkoutRequestId, string? receiptNumber, decimal? amount, RecordedBy by)
+    /// <param name="mpesaJustSaidPaid">
+    /// True only when the caller asked M-Pesa about this prompt moments ago and got a clear "paid" (result 0), as the
+    /// automatic check does. Asking again straight away is refused by M-Pesa (HTTP 500), which left paid prompts
+    /// unrecorded (26 Dec 2026), so that fresh answer is used instead. Staff recording always asks M-Pesa here.
+    /// </param>
+    public async Task<RecordResult> RecordAsync(string checkoutRequestId, string? receiptNumber, decimal? amount, RecordedBy by, bool mpesaJustSaidPaid = false)
     {
         var cid = (checkoutRequestId ?? "").Trim();
         var receipt = string.IsNullOrWhiteSpace(receiptNumber) ? null : receiptNumber.Trim().ToUpperInvariant();
@@ -97,7 +110,9 @@ public class ConfirmedPaymentRecorder
         if (used) return new RecordResult(false, 400, "That receipt number is already recorded on another payment.");
 
         // M-Pesa itself must confirm the prompt was paid
-        var q = await _mpesa.QuerySTKStatusAsync(cid);
+        var q = mpesaJustSaidPaid && by.Automatic
+            ? new MpesaAnswer("0", "Confirmed paid by M-Pesa in the automatic check")
+            : await QueryAsync(cid);
         if (q.ResultCode != "0")
             return new RecordResult(false, 400, string.IsNullOrEmpty(q.ResultCode) ? "M-Pesa has no confirmed answer for this prompt, so it cannot be recorded yet." : $"M-Pesa says this prompt was not paid ({q.ResultDesc}).");
 
