@@ -615,6 +615,11 @@ public class PaymentController : ControllerBase
                     paymentId = payment.Id,
                     amountPaid = payment.AmountPaid,
                     balance = payment.Balance,
+                    // The rent part of THIS prompt (what was asked for, without the service charge), so a screen that
+                    // picked the prompt up after a reload can say how much this payment was.
+                    promptAmount = attempt.RequestedAmount.HasValue
+                        ? attempt.RequestedAmount.Value - (attempt.ServiceChargeAmount ?? 0m)
+                        : (decimal?)null,
                     mpesaReceiptNumber = payment.MpesaReceiptNumber,
                     outcome
                 }
