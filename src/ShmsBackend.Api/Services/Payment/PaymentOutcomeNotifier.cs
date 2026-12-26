@@ -22,7 +22,7 @@ public static class PaymentNoticeText
 {
     public static PaymentNotice? Build(AttemptOutcome outcome, decimal? amount, string label, string tenantName)
     {
-        var amountPart = amount is > 0 ? $" Amount: KES {amount.Value:N2}." : string.Empty;
+        var amountPart = amount is > 0 ? $" Amount: KES {amount.Value:N0}." : string.Empty;
 
         switch (outcome.Kind)
         {
