@@ -54,9 +54,10 @@ public class PaymentSchedulerService : BackgroundService
                     }
                 }
 
-                // Run overdue check daily at 08:00
-                if (now.Hour == 8 && now.Minute >= 0 && now.Minute < 2
-                    && _lastOverdueCheckDate?.Date != now.Date)
+                // Run the overdue check once a day from 08:00 UTC (11:00 Nairobi). It used to run only in the two minutes
+                // after 08:00, so a day was skipped when the API was not running then. Running again after a restart is
+                // safe: rows already Overdue are not picked again, so no notice goes twice.
+                if (now.Hour >= 8 && _lastOverdueCheckDate?.Date != now.Date)
                 {
                     await RunOverdueCheck();
                     _lastOverdueCheckDate = now.Date;

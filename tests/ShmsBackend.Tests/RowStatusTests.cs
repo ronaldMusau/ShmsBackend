@@ -24,6 +24,16 @@ public class RowStatusTests
             .Should().Be(PaymentTransactionStatus.Overdue);
 
     [Fact]
+    public void Part_paid_the_day_after_the_due_date_is_overdue()
+        => RowStatus.After(Row(10, 4, Eat.Today.AddDays(-1), PaymentTransactionStatus.Pending))
+            .Should().Be(PaymentTransactionStatus.Overdue);
+
+    [Fact]
+    public void Part_paid_on_the_due_date_is_part_paid()
+        => RowStatus.After(Row(10, 4, Eat.Today, PaymentTransactionStatus.Pending))
+            .Should().Be(PaymentTransactionStatus.PartiallyPaid);
+
+    [Fact]
     public void Month_not_yet_due_part_paid_is_part_paid()
         => RowStatus.After(Row(10, 4, Eat.Today.AddDays(5), PaymentTransactionStatus.Pending))
             .Should().Be(PaymentTransactionStatus.PartiallyPaid);

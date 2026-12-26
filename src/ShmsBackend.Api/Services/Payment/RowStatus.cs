@@ -11,24 +11,20 @@ namespace ShmsBackend.Api.Services.Payment;
 /// </summary>
 public static class RowStatus
 {
-    /// <summary>Days after the due date before the daily check marks a row Overdue and sends the overdue notice.</summary>
-    public const int NoticeAfterDays = 3;
-
     /// <summary>True when the row still owes money and its due date (a Nairobi calendar date) has passed.</summary>
     public static bool IsPastDue(PaymentRecord row) =>
         row.Balance > 0 && row.DueDate != default && row.DueDate.Date < Eat.Today;
 
     /// <summary>
-    /// The stored status after money is added to or taken off a row. A row already Overdue stays Overdue while it
-    /// owes anything; otherwise it becomes Overdue on the same day the daily check would mark it, so the overdue
-    /// notice timing is unchanged. Screens and totals use <see cref="IsPastDue"/> to count it as overdue from the
-    /// day after the due date.
+    /// The stored status after money is added to or taken off a row: Paid when nothing is owed, Overdue when it still
+    /// owes after its due date (part-paid or not), otherwise part-paid or pending. No 3-day wait (Ronald, 26 Dec 2026:
+    /// rent due on the 5th is overdue on the 6th, and the overdue notice goes that day).
     /// </summary>
     public static PaymentTransactionStatus After(PaymentRecord row)
     {
         if (row.Balance <= 0) return PaymentTransactionStatus.Paid;
         if (row.PaymentStatus == PaymentTransactionStatus.Overdue) return PaymentTransactionStatus.Overdue;
-        if (row.DueDate != default && row.DueDate.Date < Eat.Today.AddDays(-NoticeAfterDays)) return PaymentTransactionStatus.Overdue;
+        if (row.DueDate != default && row.DueDate.Date < Eat.Today) return PaymentTransactionStatus.Overdue;
         return row.AmountPaid > 0 ? PaymentTransactionStatus.PartiallyPaid : PaymentTransactionStatus.Pending;
     }
 

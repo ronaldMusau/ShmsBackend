@@ -1616,7 +1616,9 @@ public class PaymentService : IPaymentService
 
     public async Task CheckOverduePaymentsAsync()
     {
-        var overdueThreshold = ShmsBackend.Api.Utilities.Eat.Now.AddDays(-3);   // due dates are Nairobi dates; graceCutoff below compares UTC CreatedAt
+        // Overdue from the day after the due date, no 3-day wait (26 Dec 2026). Due dates are Nairobi dates;
+        // graceCutoff below compares UTC CreatedAt.
+        var overdueThreshold = ShmsBackend.Api.Utilities.Eat.Today;
         var graceCutoff = DateTime.UtcNow.AddHours(-24);
         _logger.LogInformation("Checking overdue payments, threshold: {Threshold}", overdueThreshold);
 

@@ -271,7 +271,7 @@ public class PaymentDistributionService : IPaymentDistributionService
         {
             house.PaymentStatus = currentMonthPayment.Balance <= 0
                 ? PaymentStatus.Paid
-                : (currentMonthPayment.DueDate != default && currentMonthPayment.DueDate < currentDate.AddDays(-3)
+                : (currentMonthPayment.DueDate != default && currentMonthPayment.DueDate.Date < ShmsBackend.Api.Utilities.Eat.Today
                     ? PaymentStatus.Overdue
                     : PaymentStatus.PartiallyPaid);
             house.OccupancyStatus = OccupancyStatus.Occupied;
