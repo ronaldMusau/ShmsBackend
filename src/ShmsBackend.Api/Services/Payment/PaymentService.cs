@@ -1765,23 +1765,32 @@ public class PaymentService : IPaymentService
         decimal settlementAmount;
         string description;
 
+        // Spell out the sum so the tenant can see why the amount differs from the damages
+        // (26 Dec 2026: "the amount is 11 and we paid 1, I don't understand"). Whole shillings.
+        var advanceText = advanceAppliedToDamages > 0 ? $", less KES {advanceAppliedToDamages:N0} from your advance payment" : "";
+        var depositText = depositFee > 0 ? $", less your KES {depositFee:N0} deposit" : "";
+
         if (remainingAfterDeposit > 0)
         {
             direction = "TenantOwes";
             settlementAmount = remainingAfterDeposit;
-            description = $"Vacate settlement: damages of {totalOwed:N2} exceeded advance credit and deposit.";
+            description = $"Damages KES {totalDamages:N0}{advanceText}{depositText}. Left to pay: KES {remainingAfterDeposit:N0}.";
         }
         else if (depositRefund > 0)
         {
             direction = "ManagementOwes";
             settlementAmount = depositRefund;
-            description = $"Vacate settlement: deposit refund after deducting {totalOwed:N2} in damages.";
+            description = totalDamages > 0
+                ? $"Your KES {depositFee:N0} deposit, less KES {(totalDamages - advanceAppliedToDamages):N0} for damages{(advanceAppliedToDamages > 0 ? $" (KES {advanceAppliedToDamages:N0} more was taken from your advance payment)" : "")}. Refund to you: KES {depositRefund:N0}."
+                : $"No damages. Your KES {depositFee:N0} deposit is refunded in full.";
         }
         else
         {
             direction = "Settled";
             settlementAmount = 0m;
-            description = "Vacate settlement: fully covered by advance credit and deposit, no balance either way.";
+            description = totalDamages > 0
+                ? $"Damages KES {totalDamages:N0}{advanceText}{depositText}. Nothing left to pay and no refund."
+                : "No damages and no deposit to refund. Nothing to pay.";
         }
 
         _context.VacateSettlements.Add(new VacateSettlement
