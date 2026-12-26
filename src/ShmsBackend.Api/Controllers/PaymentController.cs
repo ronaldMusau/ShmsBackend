@@ -637,6 +637,7 @@ public class PaymentController : ControllerBase
     public async Task<IActionResult> GetTenantPayments(Guid tenantId)
     {
         var payments = await _paymentService.GetTenantPaymentHistoryAsync(tenantId);
+        var charges = await PromptCharges.ByRowAsync(_context.Payments, _context.PaymentCheckoutAttempts, payments.Select(p => p.Id).ToList());
         return Ok(new
         {
             success = true,
@@ -648,7 +649,7 @@ public class PaymentController : ControllerBase
                 p.Balance,
                 p.RentAmount,
                 p.DepositAmount,
-                p.ServiceChargeAmount,
+                ServiceChargeAmount = charges.GetValueOrDefault(p.Id),
                 p.CreditApplied,
                 Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),
@@ -674,6 +675,7 @@ public class PaymentController : ControllerBase
     public async Task<IActionResult> GetHousePayments(Guid houseId)
     {
         var payments = await _paymentService.GetHousePaymentHistoryAsync(houseId);
+        var charges = await PromptCharges.ByRowAsync(_context.Payments, _context.PaymentCheckoutAttempts, payments.Select(p => p.Id).ToList());
         return Ok(new
         {
             success = true,
@@ -684,7 +686,7 @@ public class PaymentController : ControllerBase
                 p.AmountPaid,
                 p.Balance,
                 p.RentAmount,
-                p.ServiceChargeAmount,
+                ServiceChargeAmount = charges.GetValueOrDefault(p.Id),
                 Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),
                 Method = p.PaymentMethod.ToString(),
@@ -833,12 +835,8 @@ public class PaymentController : ControllerBase
             .Include(p => p.Tenant)
             .AsQueryable();
 
-        if (!string.IsNullOrEmpty(status) && Enum.TryParse<PaymentTransactionStatus>(status, out var ps))
-            query = query.Where(p => p.PaymentStatus == ps);
-        else
-            query = query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid
-                                  || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid
-                                  || p.PaymentStatus == PaymentTransactionStatus.Overdue);
+        // Filter by the status the screen shows (an overdue month part-paid is both Overdue and Part paid).
+        query = RowStatus.FilterShown(query, status);
 
         if (!string.IsNullOrEmpty(type) && Enum.TryParse<PaymentType>(type, out var pt))
             query = query.Where(p => p.PaymentType == pt);
@@ -892,7 +890,7 @@ public class PaymentController : ControllerBase
         }
 
         // Row count and the four headline totals in one query (was five).
-        var listTotals = await PaymentListTotals.ReadAsync(query);
+        var listTotals = await PaymentListTotals.ReadAsync(query, _context.PaymentCheckoutAttempts);
         var total = listTotals.Count;
         var totalCollected = listTotals.Collected;
         var totalPending = listTotals.Pending;
@@ -913,6 +911,9 @@ public class PaymentController : ControllerBase
             .Where(t => tenantIds.Contains(t.Id))
             .Select(t => new { t.Id, t.FirstName, t.LastName, t.Email })
             .ToDictionaryAsync(t => t.Id);
+        // Service charge per row = what its successful prompts collected (a month paid in parts has several).
+        var pagedCharges = await PromptCharges.ByRowAsync(_context.Payments, _context.PaymentCheckoutAttempts,
+            pagedPayments.Select(p => p.Id).ToList());
 
         var payments = pagedPayments.Select(p =>
         {
@@ -925,7 +926,7 @@ public class PaymentController : ControllerBase
                 p.Balance,
                 p.RentAmount,
                 p.DepositAmount,
-                p.ServiceChargeAmount,
+                ServiceChargeAmount = pagedCharges.GetValueOrDefault(p.Id),
                 p.CreditApplied,
                 Status = RowStatus.Shown(p.PaymentStatus, p.Balance, p.DueDate),
                 Type = p.PaymentType.ToString(),

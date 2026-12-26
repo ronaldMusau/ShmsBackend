@@ -12,7 +12,7 @@ public record PaymentListTotals(int Count, decimal Collected, decimal Pending, d
     /// collected = amount paid on fully paid rows; pending = balance on pending and part-paid rows; overdue =
     /// balance on overdue rows; service charge = only what was actually collected (paid and part-paid rows).
     /// </summary>
-    public static async Task<PaymentListTotals> ReadAsync(IQueryable<PaymentRecord> rows)
+    public static async Task<PaymentListTotals> ReadAsync(IQueryable<PaymentRecord> rows, IQueryable<PaymentCheckoutAttempt> attempts)
     {
         var today = ShmsBackend.Api.Utilities.Eat.Today;
         var t = await rows
@@ -29,16 +29,12 @@ public record PaymentListTotals(int Count, decimal Collected, decimal Pending, d
                 Overdue = g.Sum(p => p.PaymentStatus == PaymentTransactionStatus.Overdue
                                   || ((p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid) && p.DueDate < today)
                                   ? p.Balance : 0m),
-                // Service charge collected: paid and part-paid rows, including part-paid months that are overdue.
-                ServiceCharge = g.Sum(p => p.PaymentStatus == PaymentTransactionStatus.Paid
-                                        || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid
-                                        || (p.PaymentStatus == PaymentTransactionStatus.Overdue && p.AmountPaid > 0)
-                                        ? (p.ServiceChargeAmount ?? 0m) : 0m)
             })
             .FirstOrDefaultAsync();
 
-        return t == null
-            ? new PaymentListTotals(0, 0m, 0m, 0m, 0m)
-            : new PaymentListTotals(t.Count, t.Collected, t.Pending, t.Overdue, t.ServiceCharge);
+        if (t == null) return new PaymentListTotals(0, 0m, 0m, 0m, 0m);
+        // Service charge collected = the charge of every successful prompt for these rows, not one per month.
+        var serviceCharge = await PromptCharges.TotalAsync(rows, attempts);
+        return new PaymentListTotals(t.Count, t.Collected, t.Pending, t.Overdue, serviceCharge);
     }
 }

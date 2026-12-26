@@ -37,4 +37,30 @@ public static class RowStatus
         && (status == PaymentTransactionStatus.Pending || status == PaymentTransactionStatus.PartiallyPaid)
             ? PaymentTransactionStatus.Overdue.ToString()
             : status.ToString();
+
+    /// <summary>
+    /// Filters a payment list by the status a screen shows, so the filter matches what is on screen:
+    /// Overdue = still owing after the due date (part-paid or not); PartiallyPaid = some paid and some left, overdue
+    /// or not; Pending = nothing paid and not yet due. With no status, the list shows paid, part-paid and overdue
+    /// months (months past their due date are overdue even before the daily check marks them).
+    /// </summary>
+    public static IQueryable<PaymentRecord> FilterShown(IQueryable<PaymentRecord> query, string? status)
+    {
+        var today = Eat.Today;
+        if (string.IsNullOrEmpty(status) || !Enum.TryParse<PaymentTransactionStatus>(status, out var ps))
+            return query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid
+                                 || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid
+                                 || p.PaymentStatus == PaymentTransactionStatus.Overdue
+                                 || (p.PaymentStatus == PaymentTransactionStatus.Pending && p.Balance > 0 && p.DueDate < today));
+        return ps switch
+        {
+            PaymentTransactionStatus.Overdue => query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Overdue
+                || ((p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid)
+                    && p.Balance > 0 && p.DueDate < today)),
+            PaymentTransactionStatus.PartiallyPaid => query.Where(p => p.AmountPaid > 0 && p.Balance > 0
+                && (p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid || p.PaymentStatus == PaymentTransactionStatus.Overdue)),
+            PaymentTransactionStatus.Pending => query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Pending && p.DueDate >= today),
+            _ => query.Where(p => p.PaymentStatus == ps)
+        };
+    }
 }

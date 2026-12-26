@@ -36,7 +36,7 @@ public class ReceiptsController : ControllerBase
         if (payment == null) return NotFound(new { success = false, message = "Payment not found." });
         if (!IsAuthorized(payment)) return StatusCode(403, new { success = false, message = "You do not have permission to view this receipt." });
 
-        var data = BuildReceiptData(payment, CallerRole(), await MpesaAppliedAsync(payment.Id));
+        var data = BuildReceiptData(payment, CallerRole(), await MpesaAppliedAsync(payment.Id), await ChargeCollectedAsync(payment.Id));
         var company = await GetOrCreateCompanySettingsAsync();
         return Ok(new { success = true, data, company = CompanyInfo(company) });
     }
@@ -49,7 +49,7 @@ public class ReceiptsController : ControllerBase
         if (payment == null) return NotFound(new { success = false, message = "Payment not found." });
         if (!IsAuthorized(payment)) return StatusCode(403, new { success = false, message = "You do not have permission to view this receipt." });
 
-        var data = BuildReceiptData(payment, CallerRole(), await MpesaAppliedAsync(payment.Id));
+        var data = BuildReceiptData(payment, CallerRole(), await MpesaAppliedAsync(payment.Id), await ChargeCollectedAsync(payment.Id));
         var company = await GetOrCreateCompanySettingsAsync();
 
         return format.ToLowerInvariant() switch
@@ -244,7 +244,12 @@ public class ReceiptsController : ControllerBase
     private Task<decimal> MpesaAppliedAsync(Guid paymentId)
         => _context.PaymentApplications.Where(a => a.PaymentId == paymentId).SumAsync(a => a.AmountApplied);
 
-    private static ReceiptData BuildReceiptData(Payment payment, string callerRole, decimal mpesaApplied)
+    /// <summary>Service charge the month's successful prompts collected (several when it was paid in parts).</summary>
+    private async Task<decimal> ChargeCollectedAsync(Guid paymentId)
+        => (await ShmsBackend.Api.Services.Payment.PromptCharges.ByRowAsync(_context.Payments, _context.PaymentCheckoutAttempts, new[] { paymentId }))
+            .GetValueOrDefault(paymentId);
+
+    private static ReceiptData BuildReceiptData(Payment payment, string callerRole, decimal mpesaApplied, decimal chargeCollected)
     {
         // The points on this month as recorded when they were redeemed; older months (before PointsApplied) are worked out.
         var pointsPart = payment.PointsApplied ?? ReceiptSplit.PointsPart(payment.AmountPaid, mpesaApplied, payment.CreditApplied, payment.RedemptionReference);
@@ -271,7 +276,7 @@ public class ReceiptsController : ControllerBase
             Amount = payment.Amount,
             RentAmount = payment.RentAmount,
             DepositAmount = payment.DepositAmount,
-            ServiceChargeAmount = showServiceCharge ? payment.ServiceChargeAmount : null,
+            ServiceChargeAmount = showServiceCharge && chargeCollected > 0 ? chargeCollected : null,
             CreditApplied = payment.CreditApplied,
             AmountPaid = payment.AmountPaid,
             Balance = payment.Balance,

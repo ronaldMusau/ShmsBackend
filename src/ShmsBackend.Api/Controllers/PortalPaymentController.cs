@@ -417,12 +417,8 @@ public class PortalPaymentController : ControllerBase
         if (houseId.HasValue)
             query = query.Where(p => p.HouseId == houseId.Value);
 
-        if (!string.IsNullOrEmpty(status) && Enum.TryParse<PaymentTransactionStatus>(status, out var ps))
-            query = query.Where(p => p.PaymentStatus == ps);
-        else
-            query = query.Where(p => p.PaymentStatus == PaymentTransactionStatus.Paid
-                                  || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid
-                                  || p.PaymentStatus == PaymentTransactionStatus.Overdue);
+        // Filter by the status the screen shows (an overdue month part-paid is both Overdue and Part paid).
+        query = RowStatus.FilterShown(query, status);
 
         if (!string.IsNullOrEmpty(stage))
         {
