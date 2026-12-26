@@ -109,10 +109,11 @@ public class PortalPaymentController : ControllerBase
         if (tenant == null) return Unauthorized();
 
         var now = DateTime.UtcNow;
+        var nairobiNow = ShmsBackend.Api.Utilities.Eat.Now;   // "this month" is the Nairobi month
         var payment = await _context.Payments
             .Where(p => p.TenantId == userId &&
-                        p.Month == now.Month &&
-                        p.Year == now.Year &&
+                        p.Month == nairobiNow.Month &&
+                        p.Year == nairobiNow.Year &&
                         !p.IsInitialPayment &&
                         p.TenancyCycle == tenant.TenancyCycle &&
                         !p.IsDeleted)
@@ -142,11 +143,35 @@ public class PortalPaymentController : ControllerBase
             && ShmsBackend.Api.Services.Payment.AttemptStatuses.BlocksNewPrompt(openAttempt.AttemptStatus, openAttempt.ResultDesc, openAttempt.ProcessedAt, openAttempt.CreatedAt, now)
             ? openAttempt.CheckoutRequestId : null;
 
+        // Everything owed now: every month up to this one (Nairobi) that still has a balance. Months before this one,
+        // and this one after its due date, are overdue; months paid ahead are left out. Every tenant screen (portal and
+        // app: home, My house, Rent Payments) shows this one figure, so they agree (26 Dec 2026).
+        var today = ShmsBackend.Api.Utilities.Eat.Today;
+        var curKey = today.Year * 12 + today.Month;
+        var owingRows = await _context.Payments.AsNoTracking()
+            .Where(p => p.TenantId == userId && p.TenancyCycle == tenant.TenancyCycle && !p.IsDeleted && p.Balance > 0
+                        && (p.PaymentStatus == PaymentTransactionStatus.Pending || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid
+                            || p.PaymentStatus == PaymentTransactionStatus.Overdue)
+                        && p.Year * 12 + p.Month <= curKey)
+            .OrderBy(p => p.Year).ThenBy(p => p.Month)
+            .Select(p => new { p.Month, p.Year, p.Balance, p.AmountPaid, p.DueDate })
+            .ToListAsync();
+        var owed = new
+        {
+            total = owingRows.Sum(r => r.Balance),
+            months = owingRows.Count,
+            paidSoFar = owingRows.Sum(r => r.AmountPaid),
+            oldestMonth = owingRows.FirstOrDefault()?.Month,
+            oldestYear = owingRows.FirstOrDefault()?.Year,
+            oldestDueDate = owingRows.FirstOrDefault()?.DueDate,
+            overdue = owingRows.Any(r => r.DueDate != default && r.DueDate.Date < today)
+        };
+
         if (payment == null)
         {
             if (vacateOwed != null)
-                return Ok(new { success = true, data = (object?)null, message = "No payment due this month.", vacateOwed, openCheckoutRequestId });
-            return Ok(new { success = true, data = (object?)null, message = "No payment due this month.", openCheckoutRequestId });
+                return Ok(new { success = true, data = (object?)null, message = "No payment due this month.", vacateOwed, openCheckoutRequestId, owed });
+            return Ok(new { success = true, data = (object?)null, message = "No payment due this month.", openCheckoutRequestId, owed });
         }
 
         var data = new
@@ -164,8 +189,8 @@ public class PortalPaymentController : ControllerBase
         };
 
         if (vacateOwed != null)
-            return Ok(new { success = true, data, vacateOwed, openCheckoutRequestId });
-        return Ok(new { success = true, data, openCheckoutRequestId });
+            return Ok(new { success = true, data, vacateOwed, openCheckoutRequestId, owed });
+        return Ok(new { success = true, data, openCheckoutRequestId, owed });
     }
 
     // GET /api/portalpayments/house/{houseId}/current-status — agent views current-month payment status for a house
