@@ -84,6 +84,12 @@ public class AuthService : IAuthService
     internal static bool AllowedOnPage(UserType type, bool staffPortal) =>
         (type is UserType.SuperAdmin or UserType.Admin) == staffPortal;
 
+    /// <summary>TEMPORARY switch (29 Dec 2026): true skips the staff second sign-in step. Never works outside Development.</summary>
+    private static readonly bool SkipSecondStepTemporarily = true;
+
+    private static bool IsDevelopmentMachine() =>
+        string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Development", StringComparison.OrdinalIgnoreCase);
+
     public async Task<ApiResponse<AuthResponse>> LoginAsync(LoginDto loginDto, string? ip = null)
     {
         if (loginDto.SelectedUserType == null)
@@ -156,6 +162,14 @@ public class AuthService : IAuthService
             admin.FailedLoginAttempts = 0;
             await _unitOfWork.Admins.UpdateAsync(admin);
             await _unitOfWork.SaveChangesAsync();
+
+            // TEMPORARY (29 Dec 2026, Ronald lost his phone): the second step (authenticator or emailed code) is
+            // switched off, on a developer machine only. Set SkipSecondStepTemporarily back to false to turn it on again.
+            if (SkipSecondStepTemporarily && IsDevelopmentMachine())
+            {
+                _logger.LogWarning("Second sign-in step skipped (temporary, Development only) for {Email}", ShmsBackend.Api.Common.LogMask.Email(loginDto.Email));
+                return await CompleteLoginAsync(admin);
+            }
 
             // Email and password are correct for this role. No tokens are issued and nothing says who the user is
             // until the second step is done. An account that has its authenticator app asks for the app code only
