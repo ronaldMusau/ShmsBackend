@@ -21,7 +21,7 @@ public class FrontendUrlService : IFrontendUrlService
         _logger = logger;
         _portalFrontendUrl = _appSettings.PortalFrontendUrl.TrimEnd('/');
 
-        _logger.LogInformation("FrontendUrlService initialized with URL: {FrontendUrl} in environment: {Environment}",
+        _logger.LogDebug("FrontendUrlService initialized with URL: {FrontendUrl} in environment: {Environment}",
             _appSettings.FrontendUrl, _environment.EnvironmentName);
     }
 

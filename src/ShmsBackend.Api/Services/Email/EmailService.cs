@@ -65,7 +65,7 @@ public class EmailService : IEmailService
         _httpClient.DefaultRequestHeaders.Authorization =
             new AuthenticationHeaderValue("Bearer", _emailOptions.ApiKey);
 
-        _logger.LogInformation("EmailService initialized with FromEmail: {FromEmail}, FromName: {FromName}",
+        _logger.LogDebug("EmailService initialized with FromEmail: {FromEmail}, FromName: {FromName}",
             _emailOptions.FromEmail, _emailOptions.FromName);
     }
 
