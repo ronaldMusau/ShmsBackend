@@ -106,8 +106,10 @@ public class VacateController : ControllerBase
         var deadlineDay = tenant.House.Flat.VacateNoticeDeadlineDay;
         var windowOpen = today <= deadlineDay;
 
+        // An approved notice keeps Status "Approved" after the tenancy is closed out; ClosedAt marks it as finished, so a
+        // tenant who comes back for a new tenancy is not held by the old one (1 Jan 2027).
         var activeRequest = await _context.VacateRequests.FirstOrDefaultAsync(r =>
-            r.TenantId == tenantId && !r.IsDeleted && r.Status != "Closed" && r.Status != "Cancelled");
+            r.TenantId == tenantId && !r.IsDeleted && r.Status != "Closed" && r.Status != "Cancelled" && r.ClosedAt == null);
 
         return Ok(new
         {
@@ -223,7 +225,7 @@ public class VacateController : ControllerBase
         }
 
         var existingRequest = await _context.VacateRequests.AnyAsync(r =>
-            r.TenantId == dto.TenantId && r.Status != "Closed" && r.Status != "Cancelled" && !r.IsDeleted);
+            r.TenantId == dto.TenantId && r.Status != "Closed" && r.Status != "Cancelled" && r.ClosedAt == null && !r.IsDeleted);
         if (existingRequest)
             return BadRequest(new { success = false, message = "A vacate request already exists for this tenancy." });
 

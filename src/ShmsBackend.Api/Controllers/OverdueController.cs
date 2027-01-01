@@ -120,7 +120,7 @@ public class OverdueController : ControllerBase
         var warningsByTenant = warnings.GroupBy(w => w.TenantId).ToDictionary(g => g.Key, g => g.ToList());
 
         var activeVacateTenantIds = (await _context.VacateRequests
-            .Where(v => tenantIds.Contains(v.TenantId) && v.Status != "Closed" && v.Status != "Cancelled" && !v.IsDeleted)
+            .Where(v => tenantIds.Contains(v.TenantId) && v.Status != "Closed" && v.Status != "Cancelled" && v.ClosedAt == null && !v.IsDeleted)
             .Select(v => v.TenantId)
             .ToListAsync())
             .ToHashSet();
@@ -309,7 +309,7 @@ public class OverdueController : ControllerBase
             return BadRequest(new { success = false, message = "This tenant has not received a second warning yet." });
 
         var hasActiveVacateRequest = await _context.VacateRequests
-            .AnyAsync(v => v.TenantId == tenantId && v.Status != "Closed" && v.Status != "Cancelled" && !v.IsDeleted);
+            .AnyAsync(v => v.TenantId == tenantId && v.Status != "Closed" && v.Status != "Cancelled" && v.ClosedAt == null && !v.IsDeleted);
         if (hasActiveVacateRequest)
             return BadRequest(new { success = false, message = "An active vacate request already exists for this tenant." });
 

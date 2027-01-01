@@ -1382,7 +1382,7 @@ public class PaymentService : IPaymentService
 
                 var activeVacate = await _context.VacateRequests.FirstOrDefaultAsync(r =>
                     r.TenantId == tenant.Id && !r.IsDeleted
-                    && r.Status != "Closed" && r.Status != "Cancelled");
+                    && r.Status != "Closed" && r.Status != "Cancelled" && r.ClosedAt == null);
 
                 RentMonthPlan.YearMonth? lease = tenant.LeaseStartMonth.HasValue && tenant.LeaseStartYear.HasValue
                     ? new RentMonthPlan.YearMonth(tenant.LeaseStartYear.Value, tenant.LeaseStartMonth.Value) : null;

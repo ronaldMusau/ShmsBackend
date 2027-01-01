@@ -40,6 +40,15 @@ public class PortalComplaintController : ControllerBase
         _logger = logger;
     }
 
+    /// <summary>
+    /// The signed-in tenant's complaints from their current tenancy only (1 Jan 2027). A tenant account can come back for a
+    /// new tenancy (TenancyCycle goes up), and the requests, messages, charges and verifications of an earlier tenancy are
+    /// not theirs to open or act on now; the list already worked this way. Staff and landlords keep the full history.
+    /// </summary>
+    private IQueryable<Complaint> CurrentTenancyOf(Guid tenantId) =>
+        _context.Complaints.Where(c => c.TenantId == tenantId
+            && _context.Tenants.Any(t => t.Id == tenantId && t.TenancyCycle == c.TenancyCycle));
+
     private Guid GetUserId()
     {
         var claim = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
@@ -327,10 +336,10 @@ public class PortalComplaintController : ControllerBase
     public async Task<IActionResult> GetTenantComplaintDetail(Guid id)
     {
         var tenantId = GetUserId();
-        var complaint = await _context.Complaints
+        var complaint = await CurrentTenancyOf(tenantId)
             .Include(c => c.ComplaintType)
             .Include(c => c.Attachments)
-            .FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId);
+            .FirstOrDefaultAsync(c => c.Id == id);
 
         if (complaint == null)
             return NotFound(new { success = false, message = "Complaint not found." });
@@ -345,7 +354,7 @@ public class PortalComplaintController : ControllerBase
     public async Task<IActionResult> GetTenantMessages(Guid id)
     {
         var tenantId = GetUserId();
-        var complaint = await _context.Complaints.FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId);
+        var complaint = await CurrentTenancyOf(tenantId).FirstOrDefaultAsync(c => c.Id == id);
         if (complaint == null) return NotFound(new { success = false, message = "Complaint not found." });
 
         var messages = await _context.ComplaintMessages
@@ -381,7 +390,7 @@ public class PortalComplaintController : ControllerBase
     public async Task<IActionResult> SendTenantMessage(Guid id, [FromBody] ComplaintMessageDto dto)
     {
         var tenantId = GetUserId();
-        var complaint = await _context.Complaints.FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId);
+        var complaint = await CurrentTenancyOf(tenantId).FirstOrDefaultAsync(c => c.Id == id);
         if (complaint == null) return NotFound(new { success = false, message = "Complaint not found." });
 
         if (complaint.Status == "Closed")
@@ -455,7 +464,7 @@ public class PortalComplaintController : ControllerBase
     public async Task<IActionResult> UploadAttachments(Guid complaintId, [FromForm] List<IFormFile> images, [FromForm] List<IFormFile> documents)
     {
         var tenantId = GetUserId();
-        var complaint = await _context.Complaints.FirstOrDefaultAsync(c => c.Id == complaintId && c.TenantId == tenantId);
+        var complaint = await CurrentTenancyOf(tenantId).FirstOrDefaultAsync(c => c.Id == complaintId);
         if (complaint == null)
             return NotFound(new { success = false, message = "Complaint not found." });
 
@@ -730,7 +739,7 @@ public class PortalComplaintController : ControllerBase
     public async Task<IActionResult> ChargeDecision(Guid id, [FromBody] ComplaintChargeDecisionDto dto)
     {
         var tenantId = GetUserId();
-        var complaint = await _context.Complaints.FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId);
+        var complaint = await CurrentTenancyOf(tenantId).FirstOrDefaultAsync(c => c.Id == id);
         if (complaint == null) return NotFound(new { success = false, message = "Complaint not found." });
         if (!ComplaintChargeHelper.IsTenantBilled(complaint) || complaint.Status != "Approved" || complaint.CurrentApprovalStepOrder != null)
             return BadRequest(new { success = false, message = "This complaint is not waiting for your decision." });
@@ -795,7 +804,7 @@ public class PortalComplaintController : ControllerBase
     public async Task<IActionResult> PayCharge(Guid id, [FromBody] ComplaintChargePayDto dto)
     {
         var tenantId = GetUserId();
-        var complaint = await _context.Complaints.FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId);
+        var complaint = await CurrentTenancyOf(tenantId).FirstOrDefaultAsync(c => c.Id == id);
         if (complaint == null) return NotFound(new { success = false, message = "Complaint not found." });
 
         var (attempt, error) = await ComplaintChargeHelper.StartAsync(_context, _mpesaService, complaint, dto.PhoneNumber, "Tenant", null);
@@ -849,7 +858,7 @@ public class PortalComplaintController : ControllerBase
     public async Task<IActionResult> TenantVerify(Guid id, [FromBody] TenantVerifyDto dto)
     {
         var tenantId = GetUserId();
-        var complaint = await _context.Complaints.FirstOrDefaultAsync(c => c.Id == id && c.TenantId == tenantId);
+        var complaint = await CurrentTenancyOf(tenantId).FirstOrDefaultAsync(c => c.Id == id);
         if (complaint == null) return NotFound(new { success = false, message = "Complaint not found." });
         if (complaint.Status == "Closed") return BadRequest(new { success = false, message = "This complaint is already closed." });
         if (complaint.AgentCompletedAt == null) return BadRequest(new { success = false, message = "No completed work to verify yet." });
@@ -1083,11 +1092,10 @@ public class PortalComplaintController : ControllerBase
         if (tenantId == Guid.Empty)
             return Unauthorized(new { success = false, message = "Invalid token." });
 
-        var complaints = await _context.Complaints
+        var complaints = await CurrentTenancyOf(tenantId)
             .Include(c => c.ComplaintType)
             .Include(c => c.Attachments)
-            .Where(c => c.TenantId == tenantId
-                     && c.AgentCompletedAt != null
+            .Where(c => c.AgentCompletedAt != null
                      && c.TenantVerificationStatus == null
                      && !c.IsDeleted)
             .OrderByDescending(c => c.AgentCompletedAt)
@@ -1188,9 +1196,8 @@ public class PortalComplaintController : ControllerBase
 
         var data = await (
             from w in _context.ComplaintWorkAttempts
-            join c in _context.Complaints on w.ComplaintId equals c.Id
-            where c.TenantId == tenantId
-                  && (w.TenantVerdict == "Verified" || w.TenantVerdict == "Rejected")
+            join c in CurrentTenancyOf(tenantId) on w.ComplaintId equals c.Id
+            where (w.TenantVerdict == "Verified" || w.TenantVerdict == "Rejected")
             orderby w.TenantVerdictAt descending
             select new
             {

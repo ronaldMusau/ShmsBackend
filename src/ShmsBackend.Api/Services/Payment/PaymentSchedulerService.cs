@@ -158,6 +158,8 @@ public class PaymentSchedulerService : BackgroundService
             .Where(r => tenantIds.Contains(r.TenantId)
                 && !r.IsDeleted
                 && r.Status != "Closed" && r.Status != "Cancelled"
+                // A notice from a tenancy already closed out (ClosedAt) belongs to the past: a tenant who came back must be billed (1 Jan 2027).
+                && r.ClosedAt == null
                 && (r.VacateYear < now.Year || (r.VacateYear == now.Year && r.VacateMonth < now.Month)))
             .Select(r => r.TenantId)
             .Distinct()
