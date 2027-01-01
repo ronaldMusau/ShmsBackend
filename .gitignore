@@ -365,3 +365,7 @@ PrivateUploads/
 
 # Real production settings (see appsettings.Production.example.json)
 appsettings.Production.json
+
+# Local test database scripts and logs (never pushed)
+local-sql/
+**/logs/
