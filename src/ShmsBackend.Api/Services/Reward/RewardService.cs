@@ -224,9 +224,10 @@ public class RewardService : IRewardService
 
     private async Task<string> GenerateRedemptionReferenceAsync()
     {
-        var today = DateTime.UtcNow.Date;
+        var today = ShmsBackend.Api.Utilities.Eat.Today;             // the reference carries the Nairobi date
+        var dayStartUtc = today.AddHours(-3);     // CreatedAt is stored in UTC
         var countToday = await _context.RewardTransactions
-            .CountAsync(t => t.Source == "Redemption" && t.CreatedAt >= today && t.CreatedAt < today.AddDays(1));
+            .CountAsync(t => t.Source == "Redemption" && t.CreatedAt >= dayStartUtc && t.CreatedAt < dayStartUtc.AddDays(1));
         var sequence = (countToday + 1).ToString("D6");
         return $"RDM-{today:yyyyMMdd}-{sequence}";
     }

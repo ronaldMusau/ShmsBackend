@@ -30,10 +30,10 @@ public class ComplaintReminderSchedulerService : BackgroundService
         {
             try
             {
-                var now = DateTime.UtcNow;
+                var now = ShmsBackend.Api.Utilities.Eat.Now;   // clock-time rule on Nairobi time
 
-                // Run complaint overdue reminders daily at 10:00
-                if (now.Hour == 10 && now.Minute >= 0 && now.Minute < 2
+                // Run complaint overdue reminders daily at 13:00 Nairobi (10:00 UTC, as before)
+                if (now.Hour == 13 && now.Minute >= 0 && now.Minute < 2
                     && _lastRunDate?.Date != now.Date)
                 {
                     await RunComplaintReminders();

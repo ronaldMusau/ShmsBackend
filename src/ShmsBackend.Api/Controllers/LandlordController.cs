@@ -325,7 +325,7 @@ public class LandlordController : ControllerBase
             .OrderByDescending(y => y)
             .ToListAsync();
 
-        var currentYear = DateTime.UtcNow.Year;
+        var currentYear = ShmsBackend.Api.Utilities.Eat.Now.Year;
         if (!years.Contains(currentYear)) years.Insert(0, currentYear);
         years = years.OrderByDescending(y => y).ToList();
 

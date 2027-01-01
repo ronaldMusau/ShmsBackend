@@ -58,7 +58,7 @@ public class PayoutsController : ControllerBase, Microsoft.AspNetCore.Mvc.Filter
         var q = _db.B2CPayouts.AsNoTracking().AsQueryable();
         if (!string.IsNullOrWhiteSpace(status)) q = q.Where(p => p.Status == status);
         var rows = await q.OrderByDescending(p => p.RequestedAt).Take(300).ToListAsync();
-        var since = DateTime.UtcNow.Date;
+        var since = ShmsBackend.Api.Utilities.Eat.Today.AddHours(-3);   // today = since Nairobi midnight (RequestedAt is UTC)
         var today = await _db.B2CPayouts.AsNoTracking()
             .Where(p => p.RequestedAt >= since && p.Status != "Rejected" && p.Status != "Failed").SumAsync(p => (decimal?)p.Amount) ?? 0m;
         var ok = _b2c.IsConfigured(out var problem);

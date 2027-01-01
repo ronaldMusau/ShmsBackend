@@ -33,7 +33,7 @@ public class PayoutService : IPayoutService
         if (p.Status != "Approved") return new(false, 409, "This payout is not approved, or has already been sent.");
         if (p.Amount > _cfg.MaxPerPayout) return new(false, 400, $"One payout can be at most KES {_cfg.MaxPerPayout:N0}.");
 
-        var since = DateTime.UtcNow.Date;
+        var since = ShmsBackend.Api.Utilities.Eat.Today.AddHours(-3);   // the daily limit runs from Nairobi midnight (ApprovedAt is UTC)
         var sentToday = await _db.B2CPayouts.Where(x => x.ApprovedAt >= since && x.Id != id && (x.Status == "Submitting" || x.Status == "Submitted" || x.Status == "Succeeded" || x.Status == "TimedOut"))
             .SumAsync(x => (decimal?)x.Amount) ?? 0m;
         if (sentToday + p.Amount > _cfg.MaxPerDay)

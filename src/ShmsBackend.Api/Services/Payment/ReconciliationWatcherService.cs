@@ -107,8 +107,9 @@ public class ReconciliationWatcherService : BackgroundService
     private async Task RemindAboutExpiringAsync(ShmsDbContext db, INotificationService notify, List<Controllers.ReconciliationController.Issue> open, CancellationToken ct)
     {
         var now = DateTime.UtcNow;
-        if (now.Hour < 5) return;
-        var reminderId = IdFor("reminder|" + now.ToString("yyyy-MM-dd"));
+        var eat = ShmsBackend.Api.Utilities.Eat.Now;
+        if (eat.Hour < 8) return;   // not before 08:00 Nairobi
+        var reminderId = IdFor("reminder|" + eat.ToString("yyyy-MM-dd"));   // one reminder per Nairobi day
         if (await db.Notifications.IgnoreQueryFilters().AnyAsync(n => n.EntityType == "ReconciliationReminder" && n.EntityId == reminderId, ct)) return;
 
         var expiring = open.Where(i => !string.IsNullOrEmpty(i.CheckoutRequestId) && now - i.At >= TimeSpan.FromHours(48) && now - i.At <= TimeSpan.FromDays(3)).OrderBy(i => i.At).ToList();

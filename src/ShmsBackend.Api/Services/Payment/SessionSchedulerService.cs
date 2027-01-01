@@ -27,10 +27,10 @@ public class SessionSchedulerService : BackgroundService
         {
             try
             {
-                var now = DateTime.UtcNow;
+                var now = ShmsBackend.Api.Utilities.Eat.Now;   // clock-time rule on Nairobi time
 
-                // Run session lifecycle sweep daily at 11:00
-                if (now.Hour == 11 && now.Minute >= 0 && now.Minute < 2
+                // Run session lifecycle sweep daily at 14:00 Nairobi (11:00 UTC, as before)
+                if (now.Hour == 14 && now.Minute >= 0 && now.Minute < 2
                     && _lastRunDate?.Date != now.Date)
                 {
                     await RunSessionSweep();
@@ -141,11 +141,11 @@ public class SessionSchedulerService : BackgroundService
 
         var cap = await context.CompanySettings.Select(c => (int?)c.MaxSessionsPerAgentPerDay).FirstOrDefaultAsync();
         var maxPerDay = cap is > 0 ? cap.Value : 5;
-        var today = DateTime.UtcNow.Date;
+        var todayStartUtc = ShmsBackend.Api.Utilities.Eat.Today.AddHours(-3);   // Nairobi midnight, as UTC (ScheduledAt is stored in UTC)
 
         var live = await context.ListingViewingSessions
-            .Where(s => s.ScheduledAt >= today && (s.Status == "Pending" || s.Status == "Accepted" || s.Status == "AwaitingFeedback"))
-            .Select(s => new { s.AgentId, Day = s.ScheduledAt.Date })
+            .Where(s => s.ScheduledAt >= todayStartUtc && (s.Status == "Pending" || s.Status == "Accepted" || s.Status == "AwaitingFeedback"))
+            .Select(s => new { s.AgentId, Day = s.ScheduledAt.AddHours(3).Date })   // the Nairobi day of the viewing
             .ToListAsync();
         var overloaded = live
             .GroupBy(x => new { x.AgentId, x.Day })
@@ -155,7 +155,7 @@ public class SessionSchedulerService : BackgroundService
             .ToList();
 
         var declined = await context.ListingViewingSessions
-            .Where(s => s.Status == "Declined" && s.ScheduledAt >= today)
+            .Where(s => s.Status == "Declined" && s.ScheduledAt >= todayStartUtc)
             .Select(s => new { s.AgentId, s.HouseId, s.ScheduledAt })
             .ToListAsync();
 

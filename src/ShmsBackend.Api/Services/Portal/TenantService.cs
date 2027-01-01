@@ -410,8 +410,8 @@ public class TenantService : ITenantService
                 house.OccupancyStatus = OccupancyStatus.Occupied;
                 house.IsAwaitingExistingTenant = false;
 
-                var paymentMonth = tenant.LeaseStartMonth ?? DateTime.UtcNow.Month;
-                var paymentYear = tenant.LeaseStartYear ?? DateTime.UtcNow.Year;
+                var paymentMonth = tenant.LeaseStartMonth ?? ShmsBackend.Api.Utilities.Eat.Now.Month;
+                var paymentYear = tenant.LeaseStartYear ?? ShmsBackend.Api.Utilities.Eat.Now.Year;
 
                 // Honor a rent change scheduled to take effect on or before this tenant's actual
                 // move-in month — same "pick the latest change that's already due by then" logic as

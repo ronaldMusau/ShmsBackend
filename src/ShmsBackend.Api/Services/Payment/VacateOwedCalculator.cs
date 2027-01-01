@@ -69,7 +69,7 @@ public class VacateOwedCalculator
     public async Task<VacateOwedBreakdown> GetOwedThroughMonthAsync(
         Guid tenantId, Guid houseId, int tenancyCycle, int throughMonth, int throughYear)
     {
-        var today = DateTime.UtcNow.Date;
+        var today = ShmsBackend.Api.Utilities.Eat.Today;   // due dates are Nairobi calendar dates
 
         var rowsThrough = _context.Payments.Where(p =>
             p.TenantId == tenantId

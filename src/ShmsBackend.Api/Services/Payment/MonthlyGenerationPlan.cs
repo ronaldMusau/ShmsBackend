@@ -11,7 +11,7 @@ public static class MonthlyGenerationPlan
     /// <summary>After a failed attempt, wait this long before trying again.</summary>
     public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(15);
 
-    public static bool IsDue(DateTime nowUtc, DateTime? lastSuccessUtc, DateTime? lastAttemptUtc)
+    public static bool IsDue(DateTime nowUtc, DateTime? lastSuccessUtc, DateTime? lastAttemptUtc) // callers pass Nairobi time (Eat.Now) for all three
     {
         if (lastSuccessUtc is { } ok && ok.Year == nowUtc.Year && ok.Month == nowUtc.Month)
             return false;

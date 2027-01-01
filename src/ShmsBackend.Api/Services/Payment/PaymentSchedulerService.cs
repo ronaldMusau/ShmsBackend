@@ -35,17 +35,18 @@ public class PaymentSchedulerService : BackgroundService
         {
             try
             {
-                var now = DateTime.UtcNow;
+                var now = DateTime.UtcNow;     // for time spans (stuck prompts, every-15-minutes jobs)
+                var eat = ShmsBackend.Api.Utilities.Eat.Now;      // every calendar and clock-time rule runs on Nairobi time (Ronald, 1 Jan 2027)
 
                 // Create the month's rent rows. Not tied to a time window any more: it runs as soon as the API is
                 // up and has not yet succeeded this month, so a restart (or downtime) on the 1st cannot skip a month.
-                if (MonthlyGenerationPlan.IsDue(now, _lastMonthlyGenerationDate, _lastMonthlyAttempt))
+                if (MonthlyGenerationPlan.IsDue(eat, _lastMonthlyGenerationDate, _lastMonthlyAttempt))
                 {
-                    _lastMonthlyAttempt = now;
+                    _lastMonthlyAttempt = eat;
                     try
                     {
                         await RunMonthlyGeneration();
-                        _lastMonthlyGenerationDate = now;
+                        _lastMonthlyGenerationDate = eat;
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -54,37 +55,37 @@ public class PaymentSchedulerService : BackgroundService
                     }
                 }
 
-                // Run the overdue check once a day from 08:00 UTC (11:00 Nairobi). It used to run only in the two minutes
+                // Run the overdue check once a day from 11:00 Nairobi. It used to run only in the two minutes
                 // after 08:00, so a day was skipped when the API was not running then. Running again after a restart is
                 // safe: rows already Overdue are not picked again, so no notice goes twice.
-                if (now.Hour >= 8 && _lastOverdueCheckDate?.Date != now.Date)
+                if (eat.Hour >= 11 && _lastOverdueCheckDate?.Date != eat.Date)
                 {
                     await RunOverdueCheck();
-                    _lastOverdueCheckDate = now.Date;
+                    _lastOverdueCheckDate = eat.Date;
                 }
 
-                // Run payment reminders daily at 09:00
-                if (now.Hour == 9 && now.Minute >= 0 && now.Minute < 2
-                    && _lastReminderDate?.Date != now.Date)
+                // Run payment reminders daily at 12:00 Nairobi
+                if (eat.Hour == 12 && eat.Minute >= 0 && eat.Minute < 2
+                    && _lastReminderDate?.Date != eat.Date)
                 {
                     await RunPaymentReminders();
-                    _lastReminderDate = now.Date;
+                    _lastReminderDate = eat.Date;
                 }
 
-                // Run rent change reminders daily at 09:15, avoiding the 09:00 payment-reminders slot
-                if (now.Hour == 9 && now.Minute >= 15 && now.Minute < 17
-                    && _lastRentReminderDate?.Date != now.Date)
+                // Run rent change reminders daily at 12:15 Nairobi, avoiding the 12:00 payment-reminders slot
+                if (eat.Hour == 12 && eat.Minute >= 15 && eat.Minute < 17
+                    && _lastRentReminderDate?.Date != eat.Date)
                 {
                     await RunRentChangeReminders();
-                    _lastRentReminderDate = now.Date;
+                    _lastRentReminderDate = eat.Date;
                 }
 
-                // Flip Active tenants to SettlingVacate daily at 10:00
-                if (now.Hour == 10 && now.Minute >= 0 && now.Minute < 2
-                    && _lastVacateStatusFlipDate?.Date != now.Date)
+                // Flip Active tenants to SettlingVacate daily at 13:00 Nairobi
+                if (eat.Hour == 13 && eat.Minute >= 0 && eat.Minute < 2
+                    && _lastVacateStatusFlipDate?.Date != eat.Date)
                 {
                     await RunVacateStatusFlip();
-                    _lastVacateStatusFlipDate = now.Date;
+                    _lastVacateStatusFlipDate = eat.Date;
                 }
 
                 // Auto-close tenancies whose vacate month has passed and who owe nothing (no arrears, settlement
@@ -144,7 +145,7 @@ public class PaymentSchedulerService : BackgroundService
         using var scope = _serviceProvider.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<ShmsDbContext>();
 
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // the vacate month is a Nairobi calendar month
 
         var tenants = await dbContext.Tenants
             .Where(t => (t.TenantStatus == TenantStatus.Active || t.TenantStatus == TenantStatus.Pending)
@@ -226,7 +227,7 @@ public class PaymentSchedulerService : BackgroundService
         var context = scope.ServiceProvider.GetRequiredService<ShmsDbContext>();
         var emailService = scope.ServiceProvider.GetRequiredService<IEmailService>();
 
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // due dates are Nairobi calendar dates
         var reminderDate = now.AddDays(3).Date;
 
         var upcomingPayments = await context.Payments

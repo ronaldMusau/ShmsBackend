@@ -29,6 +29,16 @@ using System.Threading.RateLimiting;
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Daily log files (logs\api-yyyy-MM-dd.log, Nairobi dates) beside the console, so a whole day can be searched.
+// Information and up on a developer machine, Warning and up elsewhere; change with the optional "FileLogging" section.
+{
+    var fileLogging = builder.Configuration.GetSection("FileLogging").Get<ShmsBackend.Api.Logging.FileLoggingOptions>()
+        ?? new ShmsBackend.Api.Logging.FileLoggingOptions();
+    if (fileLogging.Enabled)
+        builder.Logging.AddProvider(new ShmsBackend.Api.Logging.FileLoggerProvider(
+            fileLogging, builder.Environment.ContentRootPath, builder.Environment.IsDevelopment()));
+}
+
 // No UseForwardedHeaders is configured in this pipeline, so the only trustworthy client-IP signal
 // is the direct socket address — reading X-Forwarded-For here without a trusted-proxy setup would
 // let a client spoof its own rate-limit partition.

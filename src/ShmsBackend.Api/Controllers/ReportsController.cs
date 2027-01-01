@@ -732,7 +732,7 @@ public class ReportsController : ControllerBase
             .ToListAsync();
 
         if (years.Count == 0)
-            years.Add(DateTime.UtcNow.Year);
+            years.Add(ShmsBackend.Api.Utilities.Eat.Now.Year);
 
         return Ok(new { success = true, data = years });
     }
@@ -785,7 +785,7 @@ public class ReportsController : ControllerBase
             .ToListAsync();
 
         if (years.Count == 0)
-            years.Add(DateTime.UtcNow.Year);
+            years.Add(ShmsBackend.Api.Utilities.Eat.Now.Year);
 
         return Ok(new { success = true, data = years });
     }
@@ -903,7 +903,7 @@ public class ReportsController : ControllerBase
             .ToListAsync();
 
         if (years.Count == 0)
-            years.Add(DateTime.UtcNow.Year);
+            years.Add(ShmsBackend.Api.Utilities.Eat.Now.Year);
 
         return Ok(new { success = true, data = years });
     }
@@ -924,7 +924,7 @@ public class ReportsController : ControllerBase
             .ToListAsync();
 
         if (years.Count == 0)
-            years.Add(DateTime.UtcNow.Year);
+            years.Add(ShmsBackend.Api.Utilities.Eat.Now.Year);
 
         return Ok(new { success = true, data = years });
     }
@@ -945,7 +945,7 @@ public class ReportsController : ControllerBase
             .ToListAsync();
 
         if (years.Count == 0)
-            years.Add(DateTime.UtcNow.Year);
+            years.Add(ShmsBackend.Api.Utilities.Eat.Now.Year);
 
         return Ok(new { success = true, data = years });
     }

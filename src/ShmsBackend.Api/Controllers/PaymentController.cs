@@ -160,7 +160,7 @@ public class PaymentController : ControllerBase
                     // Bounded at the current month, or the vacate month if that's earlier (same as tenant
                     // self-pay) — a future month's remaining balance isn't owed yet, and a month after the
                     // vacate month never is, so neither is swept into the lump sum.
-                    var now = DateTime.UtcNow;
+                    var now = ShmsBackend.Api.Utilities.Eat.Now;   // this month = the Nairobi month
                     var (boundYear, boundMonth) = (now.Year, now.Month);
                     if (activeVacate != null && IsAfterMonth(boundYear, boundMonth, activeVacate.VacateYear, activeVacate.VacateMonth))
                         (boundYear, boundMonth) = (activeVacate.VacateYear, activeVacate.VacateMonth);
@@ -970,7 +970,7 @@ public class PaymentController : ControllerBase
     public async Task<IActionResult> GetAvailableYears()
     {
         var years = await _context.Payments.Select(p => p.Year).Distinct().OrderByDescending(y => y).ToListAsync();
-        var currentYear = DateTime.UtcNow.Year;
+        var currentYear = ShmsBackend.Api.Utilities.Eat.Now.Year;
         if (!years.Contains(currentYear)) years.Insert(0, currentYear);
         years = years.OrderByDescending(y => y).ToList();
         return Ok(new { success = true, years });

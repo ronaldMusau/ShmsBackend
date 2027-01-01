@@ -282,7 +282,8 @@ public class ComplaintController : ControllerBase
         bool withinGracePeriod = false;
         if (initialPayment?.PaidAt != null)
         {
-            var monthsSinceStart = ((DateTime.UtcNow.Year - initialPayment.PaidAt.Value.Year) * 12) + DateTime.UtcNow.Month - initialPayment.PaidAt.Value.Month;
+            var nowEat = ShmsBackend.Api.Utilities.Eat.Now; var paidEat = ShmsBackend.Api.Utilities.Eat.From(initialPayment.PaidAt.Value);   // grace months counted on the Nairobi calendar
+            var monthsSinceStart = ((nowEat.Year - paidEat.Year) * 12) + nowEat.Month - paidEat.Month;
             withinGracePeriod = monthsSinceStart < flat.BillableGracePeriodMonths;
         }
 

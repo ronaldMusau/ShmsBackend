@@ -117,7 +117,7 @@ public class DeductionController : ControllerBase
     public async Task<IActionResult> GetAvailableYears()
     {
         var years = await _context.Deductions.Select(d => d.DeductionYear).Distinct().OrderByDescending(y => y).ToListAsync();
-        var currentYear = DateTime.UtcNow.Year;
+        var currentYear = ShmsBackend.Api.Utilities.Eat.Now.Year;
         if (!years.Contains(currentYear)) years.Insert(0, currentYear);
         years = years.OrderByDescending(y => y).ToList();
         return Ok(new { success = true, years });
