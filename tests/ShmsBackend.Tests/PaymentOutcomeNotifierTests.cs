@@ -115,6 +115,28 @@ public class PaymentOutcomeNotifierTests
     }
 
     [Fact]
+    public async Task A_prompt_that_paid_nothing_opens_nothing()
+    {
+        var (db, notify, email, tenantId, staffId) = Setup();
+        using var _ = db;
+        var failed = PaymentNoticeText.Build(new AttemptOutcome(AttemptOutcomeKind.Cancelled, "You cancelled the prompt.", true, true), 1m, "House A4", "Jane Wanjiru")!;
+        Assert.False(failed.OpensRecord);
+
+        await new PaymentOutcomeNotifier(db, notify.Object, email.Object, NullLogger.Instance)
+            .NotifyAsync(tenantId, staffId, failed, "Payment", Guid.NewGuid());
+
+        notify.Verify(n => n.SendForcedToUserAsync(tenantId.ToString(), It.IsAny<string>(), "payment", null, null), Times.Once);
+        notify.Verify(n => n.SendForcedToUserAsync(staffId.ToString(), It.IsAny<string>(), "payment", null, null), Times.Once);
+    }
+
+    [Fact]
+    public void Money_received_opens_the_payment()
+    {
+        var paid = PaymentNoticeText.Build(new AttemptOutcome(AttemptOutcomeKind.Paid, "Payment received.", true, false), 1m, "House A4", "Jane Wanjiru")!;
+        Assert.True(paid.OpensRecord);
+    }
+
+    [Fact]
     public async Task The_staff_member_who_started_a_pay_on_behalf_is_told_as_well()
     {
         var (db, notify, email, tenantId, staffId) = Setup();

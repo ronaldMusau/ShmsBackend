@@ -11,7 +11,9 @@ namespace ShmsBackend.Api.Services.Payment;
 /// <param name="TenantMessage">Written to the person who owns the payment.</param>
 /// <param name="StaffMessage">Written to the staff member who started it for the tenant (pay on behalf). Contains the tenant's name.</param>
 /// <param name="SendEmail">Email only for outcomes that matter (money received, M-Pesa confirmed but the receipt is missing, a double charge). A cancel or a failed attempt is in-app and push only.</param>
-public record PaymentNotice(string Subject, string TenantMessage, string StaffMessage, bool SendEmail = true);
+/// <param name="OpensRecord">True only when money arrived: tapping the notice opens that payment. A failed, cancelled, expired
+/// or unanswered prompt paid nothing, so its notice opens nothing (Ronald, 1 Jan 2027).</param>
+public record PaymentNotice(string Subject, string TenantMessage, string StaffMessage, bool SendEmail = true, bool OpensRecord = true);
 
 /// <summary>
 /// Turns an attempt outcome into the words people are sent. Only outcomes that need the person's attention produce a notice:
@@ -50,7 +52,7 @@ public static class PaymentNoticeText
                     $"{outcome.Message} ({label})",
                     // Staff get the real reason, worded about the tenant (the same words as their payment screen).
                     $"{tenantName}: {PaymentAttemptOutcome.ForStaff(outcome).Message} ({label})",
-                    SendEmail: false);
+                    SendEmail: false, OpensRecord: false);
 
             case AttemptOutcomeKind.NoAnswer:
                 // The prompt expired with no word from M-Pesa: the payer may have left the screen, so they are told they can pay
@@ -59,7 +61,7 @@ public static class PaymentNoticeText
                     $"Payment not confirmed - {label}",
                     $"{outcome.Message}{amountPart} ({label})",
                     $"{tenantName}: {PaymentAttemptOutcome.ForStaff(outcome).Message}{amountPart} ({label})",
-                    SendEmail: false);
+                    SendEmail: false, OpensRecord: false);
 
             default:
                 return null;
@@ -129,7 +131,14 @@ public class PaymentOutcomeNotifier : IPaymentOutcomeNotifier
 
     private async Task DeliverAsync(string userId, string email, string firstName, PaymentNotice notice, string message, string? entityType, Guid? entityId)
     {
-        try { await _notify.SendForcedToUserAsync(userId, message, "payment", entityType, entityId?.ToString()); }
+        // A rent prompt that paid nothing has no payment to open. A failed complaint charge or moving-out settlement still
+        // opens its complaint or moving-out page, which is where the person pays again.
+        var opens = notice.OpensRecord || !string.Equals(entityType, "Payment", StringComparison.OrdinalIgnoreCase);
+        try
+        {
+            await _notify.SendForcedToUserAsync(userId, message, "payment",
+                opens ? entityType : null, opens ? entityId?.ToString() : null);
+        }
         catch (Exception ex) { _log.LogError(ex, "In-app/push payment notice to {UserId} failed", userId); }
 
         if (!notice.SendEmail || string.IsNullOrWhiteSpace(email)) return;

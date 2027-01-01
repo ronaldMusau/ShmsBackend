@@ -4,7 +4,9 @@ using System.Threading.Tasks;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using ShmsBackend.Api.Models.DTOs.Notification;
+using Microsoft.EntityFrameworkCore;
 using ShmsBackend.Api.Services.Notifications;
+using ShmsBackend.Data.Context;
 using ShmsBackend.Data.Models.Entities;
 
 namespace ShmsBackend.Api.Controllers;
@@ -15,10 +17,12 @@ namespace ShmsBackend.Api.Controllers;
 public class NotificationController : ControllerBase
 {
     private readonly INotificationService _notificationService;
+    private readonly ShmsDbContext _db;
 
-    public NotificationController(INotificationService notificationService)
+    public NotificationController(INotificationService notificationService, ShmsDbContext db)
     {
         _notificationService = notificationService;
+        _db = db;
     }
 
     private string GetUserId() =>
@@ -47,6 +51,39 @@ public class NotificationController : ControllerBase
         var userId = GetUserId();
         var count = await _notificationService.GetUnreadCountAsync(userId, GetUserRole());
         return Ok(new { unreadCount = count });
+    }
+
+    // GET /api/notifications/{id}/target
+    /// <summary>
+    /// Whether the record a notification points at still exists (1 Jan 2027: a notification opens a page only when there is
+    /// something real to open). Tapping it in any portal or the app asks this first: gone = "This is no longer available".
+    /// Only the signed-in person's own notifications are answered. Whether they may open the record is still
+    /// decided by that record's own page.
+    /// </summary>
+    [HttpGet("{id:guid}/target")]
+    public async Task<IActionResult> Target(Guid id)
+    {
+        var userId = GetUserId();
+        var n = await _db.Notifications.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.TargetUserId == userId);
+        if (n == null) return NotFound(new { success = false, message = "Notification not found." });
+        if (string.IsNullOrEmpty(n.EntityType)) return Ok(new { success = true, data = new { opens = false, exists = false } });
+        if (n.EntityId == null) return Ok(new { success = true, data = new { opens = true, exists = true } });
+
+        var eid = n.EntityId.Value;
+        bool? exists = n.EntityType switch
+        {
+            "Complaint" => await _db.Complaints.AnyAsync(x => x.Id == eid),
+            "Vacate" => await _db.VacateRequests.AnyAsync(x => x.Id == eid),
+            "Flat" or "FlatEdit" => await _db.Flats.AnyAsync(x => x.Id == eid),
+            "Payment" or "PaymentReversed" or "PointsEarned" => await _db.Payments.AnyAsync(x => x.Id == eid),
+            "ListingViewingSession" => await _db.ListingViewingSessions.AnyAsync(x => x.Id == eid),
+            "ExplorerInterest" => await _db.ExplorerInterests.AnyAsync(x => x.Id == eid),
+            "Payout" => await _db.B2CPayouts.AnyAsync(x => x.Id == eid),
+            "Reversal" => await _db.ReversalRequests.AnyAsync(x => x.Id == eid),
+            _ => null
+        };
+        // A type this check doesn't know is left to the screen (it only links the types it has a page for).
+        return Ok(new { success = true, data = new { opens = true, exists = exists ?? true } });
     }
 
     // PATCH /api/notifications/{id}/read
