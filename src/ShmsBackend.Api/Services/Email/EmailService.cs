@@ -125,7 +125,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending OTP email to: {Email}", emailData.To);
+        _logger.LogInformation("Sending OTP email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(emailData.To));
         return await SendEmail(
             emailData.To,
             emailData.Subject,
@@ -137,7 +137,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending welcome email to: {Email}", toEmail);
+        _logger.LogInformation("Sending welcome email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Welcome to Romah Estates — Your Account Details",
@@ -149,7 +149,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending password reset email to: {Email}", toEmail);
+        _logger.LogInformation("Sending password reset email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Password Reset Request — Romah Estates",
@@ -161,7 +161,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending password reset OTP email to: {Email}", toEmail);
+        _logger.LogInformation("Sending password reset OTP email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Password Reset Code — Romah Estates",
@@ -173,7 +173,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending email verification to: {Email}", toEmail);
+        _logger.LogInformation("Sending email verification to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Verify Your Email Address",
@@ -185,7 +185,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending portal verify+password email to: {Email}", toEmail);
+        _logger.LogInformation("Sending portal verify+password email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Verify Your Email & Get Started",
@@ -197,7 +197,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending account-ready email to: {Email}", toEmail);
+        _logger.LogInformation("Sending account-ready email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(
             toEmail,
             "Your Romah Estates Account & Next Steps",
@@ -209,7 +209,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending confirm-new-email to: {Email}", toEmail);
+        _logger.LogInformation("Sending confirm-new-email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Confirm Your New Email Address — Romah Estates",
@@ -221,7 +221,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending explorer welcome email to: {Email}", toEmail);
+        _logger.LogInformation("Sending explorer welcome email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Welcome to Romah Estates — You're All Set!",
@@ -233,7 +233,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending account locked email to: {Email}", toEmail);
+        _logger.LogInformation("Sending account locked email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Security Alert: Your Account Has Been Locked",
@@ -255,7 +255,7 @@ public class EmailService : IEmailService
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
         // Never log the code: only that a code email was sent.
-        _logger.LogInformation("Sending sign-in code email to: {Email}", toEmail);
+        _logger.LogInformation("Sending sign-in code email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Your Romah Estates sign-in code",
@@ -267,7 +267,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending security alert email to: {Email}", toEmail);
+        _logger.LogInformation("Sending security alert email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         var (headline, _) = SecurityAlertText(alert.EventType);
         return await SendEmail(toEmail, $"Security alert: {headline}", GetSecurityAlertTemplate(firstName, alert));
     }
@@ -277,7 +277,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending weekly shared password email to: {Email}", toEmail);
+        _logger.LogInformation("Sending weekly shared password email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — This Week's Shared Access Password",
@@ -289,7 +289,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending weekly client portal support password email to: {Email}", toEmail);
+        _logger.LogInformation("Sending weekly client portal support password email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Client Portal Support Password (This Week)",
@@ -301,7 +301,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending agreement-ready-to-sign email to: {Email}", toEmail);
+        _logger.LogInformation("Sending agreement-ready-to-sign email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Please Sign Your Agreement",
@@ -314,7 +314,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending agreement-verified email to: {Email}", toEmail);
+        _logger.LogInformation("Sending agreement-verified email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Agreement Verified",
@@ -327,7 +327,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending agreement-rejected email to: {Email}", toEmail);
+        _logger.LogInformation("Sending agreement-rejected email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Signed Agreement Needs Attention",
@@ -340,7 +340,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending agreement-reminder email to: {Email}", toEmail);
+        _logger.LogInformation("Sending agreement-reminder email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         var hasAttachment = attachmentBytes != null && attachmentBytes.Length > 0;
         return await SendEmail(
             toEmail,
@@ -356,7 +356,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending account deactivation email to: {Email}", toEmail);
+        _logger.LogInformation("Sending account deactivation email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Account Deactivated",
@@ -369,7 +369,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending account reactivation email to: {Email}", toEmail);
+        _logger.LogInformation("Sending account reactivation email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(
             toEmail,
             "Romah Estates — Account Reactivated",
@@ -382,7 +382,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending payment receipt email to: {Email}", toEmail);
+        _logger.LogInformation("Sending payment receipt email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "Payment Receipt — Romah Estates",
             GetPaymentReceiptTemplate(firstName, mpesaReceiptNumber, amount, houseNumber, flatName, paidAt));
     }
@@ -393,7 +393,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending itemized payment receipt email to: {Email}", toEmail);
+        _logger.LogInformation("Sending itemized payment receipt email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "Payment Receipt — Romah Estates",
             GetItemizedPaymentReceiptTemplate(firstName, mpesaReceiptNumber, totalAmount, breakdown, houseNumber, flatName, paidAt));
     }
@@ -404,7 +404,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending payment confirmation email to: {Email}", toEmail);
+        _logger.LogInformation("Sending payment confirmation email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "Payment Receipt — Romah Estates",
             GetPaymentConfirmationTemplate(firstName, mpesaReceiptNumber, totalAmount, itemizedBreakdown, houseNumber, flatName, paidAt, pointsEarned, newPointsBalance));
     }
@@ -415,7 +415,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending payment reminder email to: {Email}", toEmail);
+        _logger.LogInformation("Sending payment reminder email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "Payment Reminder — Romah Estates",
             GetPaymentReminderTemplate(firstName, amountDue, dueDate, houseNumber, flatName));
     }
@@ -426,7 +426,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending grouped payment reminder email to: {Email}", toEmail);
+        _logger.LogInformation("Sending grouped payment reminder email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "Payment Reminder — Romah Estates",
             GetPaymentRemindersGroupedTemplate(firstName, items));
     }
@@ -437,7 +437,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending payment overdue email to: {Email}", toEmail);
+        _logger.LogInformation("Sending payment overdue email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "Payment Overdue — Romah Estates",
             GetPaymentOverdueTemplate(firstName, breakdown, totalArrears, houseNumber, flatName));
     }
@@ -447,7 +447,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending rent change notice to: {Email}", toEmail);
+        _logger.LogInformation("Sending rent change notice to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "Upcoming Rent Change — Romah Estates",
             GetRentChangeNoticeTemplate(firstName, houseNumber, newRentFee, effectiveMonth, effectiveYear));
     }
@@ -459,7 +459,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending rent change cancelled email to: {Email}", toEmail);
+        _logger.LogInformation("Sending rent change cancelled email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "Rent Change Cancelled — Romah Estates",
             GetRentChangeCancelledTemplate(firstName, houseNumber, cancelledRentFee, effectiveMonth, effectiveYear, currentRentFee));
     }
@@ -469,7 +469,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending rent-now-effective email to: {Email}", toEmail);
+        _logger.LogInformation("Sending rent-now-effective email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "Your Rent Has Changed — Romah Estates",
             GetRentNowEffectiveTemplate(firstName, houseNumber, newRentFee, newDepositFee));
     }
@@ -480,7 +480,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending points-earned email to: {Email}", toEmail);
+        _logger.LogInformation("Sending points-earned email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "You Earned Reward Points — Romah Estates",
             GetPointsEarnedTemplate(firstName, pointsEarned, newBalance));
     }
@@ -491,7 +491,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending points-redeemed email to: {Email}", toEmail);
+        _logger.LogInformation("Sending points-redeemed email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "Points Redeemed — Romah Estates",
             GetPointsRedeemedTemplate(firstName, pointsRedeemed, kesAmount, redemptionReference, newBalance));
     }
@@ -503,7 +503,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(null, false);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending rent change reminder email to: {Email}", toEmail);
+        _logger.LogInformation("Sending rent change reminder email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "Reminder: Upcoming Rent Change — Romah Estates",
             GetRentChangeReminderTemplate(firstName, houseNumber, newRentFee, effectiveMonth, effectiveYear));
     }
@@ -514,7 +514,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending flat created email to landlord: {Email}", toEmail);
+        _logger.LogInformation("Sending flat created email to landlord: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, $"Your flat '{flatName}' has been created — Romah Estates",
             GetFlatCreatedLandlordTemplate(firstName, flatName, houseCount));
     }
@@ -525,7 +525,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending flat assigned email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending flat assigned email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         return await SendEmail(toEmail, "New flat assigned to you — Romah Estates",
             GetFlatAssignedAgentTemplate(firstName, flatName));
     }
@@ -536,7 +536,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending complaint confirmation email to: {Email}", toEmail);
+        _logger.LogInformation("Sending complaint confirmation email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Complaint Received — {ticketNumber}",
             GetComplaintConfirmationTemplate(firstName, ticketNumber, complaintTypeName));
     }
@@ -547,7 +547,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending complaint management alert email to: {Email}", toEmail);
+        _logger.LogInformation("Sending complaint management alert email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"New Complaint Raised — {ticketNumber}",
             GetComplaintManagementAlertTemplate(firstName, ticketNumber, complaintTypeName, tenantName, houseNumber, flatName));
     }
@@ -558,7 +558,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending complaint closed email to: {Email}", toEmail);
+        _logger.LogInformation("Sending complaint closed email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Complaint Resolved — {ticketNumber}",
             GetComplaintClosedTemplate(firstName, ticketNumber, resolutionNotes));
     }
@@ -570,7 +570,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending complaint update email '{Subject}' to: {Email}", subject, toEmail);
+        _logger.LogInformation("Sending complaint update email '{Subject}' to: {Email}", subject, ShmsBackend.Api.Common.LogMask.Email(toEmail));
         var safeMessage = System.Net.WebUtility.HtmlEncode(message);
         var inner = $@"
 {H2($"Hello {firstName},")}
@@ -592,7 +592,7 @@ public class EmailService : IEmailService
         // Always sent: a payment outcome is never switched off by notification preferences.
         SetPalette(await ResolveEmailPaletteAsync(null, false));
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending payment outcome email '{Subject}' to: {Email}", subject, toEmail);
+        _logger.LogInformation("Sending payment outcome email '{Subject}' to: {Email}", subject, ShmsBackend.Api.Common.LogMask.Email(toEmail));
         var inner = $@"
 {H2($"Hello {firstName},")}
 {Para(System.Net.WebUtility.HtmlEncode(message))}
@@ -608,7 +608,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending complaint escalation email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending complaint escalation email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Complaint Escalated to You — {ticketNumber}",
             GetComplaintEscalatedAgentTemplate(firstName, ticketNumber));
     }
@@ -619,7 +619,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending approval-step email to: {Email}", toEmail);
+        _logger.LogInformation("Sending approval-step email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Approval Needed — {ticketNumber}",
             GetApprovalStepTemplate(firstName, ticketNumber, stepOrder));
     }
@@ -630,7 +630,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending approval-rejected email to: {Email}", toEmail);
+        _logger.LogInformation("Sending approval-rejected email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Complaint Sent Back for Revision — {ticketNumber}",
             GetApprovalRejectedTemplate(firstName, ticketNumber, rejectionReason));
     }
@@ -641,7 +641,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending landlord approval-needed email to: {Email}", toEmail);
+        _logger.LogInformation("Sending landlord approval-needed email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Your Approval Needed — {ticketNumber}",
             GetLandlordApprovalNeededTemplate(firstName, ticketNumber));
     }
@@ -652,7 +652,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending flat edit approval-needed email to: {Email}", toEmail);
+        _logger.LogInformation("Sending flat edit approval-needed email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Your Approval Needed — {flatName}",
             GetFlatEditApprovalNeededTemplate(firstName, flatName));
     }
@@ -663,7 +663,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending landlord-decision email to: {Email}", toEmail);
+        _logger.LogInformation("Sending landlord-decision email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Landlord {decision} Complaint {ticketNumber}",
             GetLandlordDecisionTemplate(firstName, ticketNumber, decision, notes, amount));
     }
@@ -674,7 +674,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending flat edit submitted email to: {Email}", toEmail);
+        _logger.LogInformation("Sending flat edit submitted email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Flat Edit Submitted — {flatName}",
             GetFlatEditSubmittedTemplate(firstName, flatName));
     }
@@ -685,7 +685,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending deduction created email to landlord: {Email}", toEmail);
+        _logger.LogInformation("Sending deduction created email to landlord: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Deduction Created — {ticketNumber}",
             GetDeductionCreatedTemplate(firstName, ticketNumber, amount, description));
     }
@@ -696,7 +696,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending overdue complaint reminder email to management: {Email}", toEmail);
+        _logger.LogInformation("Sending overdue complaint reminder email to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Overdue Complaint — {ticketNumber}",
             GetComplaintOverdueManagementTemplate(firstName, ticketNumber, daysOpen));
     }
@@ -707,7 +707,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending overdue complaint reminder email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending overdue complaint reminder email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Overdue Complaint — Action Required — {ticketNumber}",
             GetComplaintOverdueAgentTemplate(firstName, ticketNumber, daysOpen));
     }
@@ -718,7 +718,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending overdue complaint reminder email to landlord: {Email}", toEmail);
+        _logger.LogInformation("Sending overdue complaint reminder email to landlord: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Complaint Awaiting Your Decision — {ticketNumber}",
             GetComplaintOverdueLandlordTemplate(firstName, ticketNumber, daysOpen));
     }
@@ -729,7 +729,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending grouped overdue complaint reminder email to management: {Email}", toEmail);
+        _logger.LogInformation("Sending grouped overdue complaint reminder email to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"{items.Count} Overdue Complaint(s) Requiring Attention",
             GetComplaintOverdueManagementGroupedTemplate(firstName, items));
     }
@@ -740,7 +740,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending grouped overdue complaint reminder email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending grouped overdue complaint reminder email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"{items.Count} Overdue Complaint(s) — Action Required",
             GetComplaintOverdueAgentGroupedTemplate(firstName, items));
     }
@@ -751,7 +751,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending grouped overdue complaint reminder email to landlord: {Email}", toEmail);
+        _logger.LogInformation("Sending grouped overdue complaint reminder email to landlord: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"{items.Count} Complaint(s) Awaiting Your Decision",
             GetComplaintOverdueLandlordGroupedTemplate(firstName, items));
     }
@@ -819,18 +819,18 @@ public class EmailService : IEmailService
 
             if (response.IsSuccessStatusCode)
             {
-                _logger.LogInformation("Email sent successfully to {Email}", toEmail);
+                _logger.LogInformation("Email sent successfully to {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
                 return true;
             }
 
             var error = await response.Content.ReadAsStringAsync();
             _logger.LogError("Failed to send email to {Email}. Status: {Status}, Error: {Error}",
-                toEmail, response.StatusCode, error);
+                ShmsBackend.Api.Common.LogMask.Email(toEmail), response.StatusCode, ShmsBackend.Api.Common.LogMask.Scrub(error));
             return false;
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Exception sending email to {Email}", toEmail);
+            _logger.LogError(ex, "Exception sending email to {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
             return false;
         }
     }
@@ -2146,7 +2146,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate inspection assigned email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate inspection assigned email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Inspection Assigned — {houseNumber}",
             GetVacateAssignedAgentTemplate(firstName, houseNumber));
     }
@@ -2175,7 +2175,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate inspection cancelled email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate inspection cancelled email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Inspection Cancelled — {houseNumber}",
             GetVacateCancelledAgentTemplate(firstName, houseNumber));
     }
@@ -2204,7 +2204,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate arrears block email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate arrears block email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "Vacate Request Blocked — Outstanding Arrears",
             GetVacateArrearsBlockTemplate(firstName, arrearsAmount));
     }
@@ -2233,7 +2233,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate settlement reversed email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate settlement reversed email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Settlement Reversed — {houseNumber}",
             GetVacateSettlementReversedTemplate(firstName, houseNumber));
     }
@@ -2262,7 +2262,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate approved email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate approved email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Request Approved — {houseNumber}",
             GetVacateApprovedTenantTemplate(firstName, houseNumber));
     }
@@ -2291,7 +2291,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending complaint rejection management email to: {Email}", toEmail);
+        _logger.LogInformation("Sending complaint rejection management email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Complaint Rejected — {ticketNumber}",
             GetComplaintRejectedManagementTemplate(firstName, ticketNumber, rejectionNotes));
     }
@@ -2321,7 +2321,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate rejection management email to: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate rejection management email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Request Rejected — {houseNumber}",
             GetVacateRejectedManagementTemplate(firstName, houseNumber, rejectionNotes));
     }
@@ -2351,7 +2351,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate final rejection email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate final rejection email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Request Closed — {houseNumber}",
             GetVacateFinalRejectionTenantTemplate(firstName, houseNumber, remarks));
     }
@@ -2362,7 +2362,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate appeal alert email to management: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate appeal alert email to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Settlement Appeal — {houseNumber}",
             GetVacateAppealManagementTemplate(firstName, houseNumber));
     }
@@ -2391,7 +2391,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate submitted alert email to management: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate submitted alert email to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"New Vacate Request — {houseNumber}",
             GetVacateSubmittedManagementTemplate(firstName, houseNumber));
     }
@@ -2420,7 +2420,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate cancelled alert email to management: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate cancelled alert email to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Request Cancelled — {houseNumber}",
             GetVacateCancelledManagementTemplate(firstName, houseNumber));
     }
@@ -2449,7 +2449,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate inspection submitted alert email to management: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate inspection submitted alert email to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Inspection Submitted — {houseNumber}",
             GetVacateInspectionSubmittedManagementTemplate(firstName, houseNumber));
     }
@@ -2478,7 +2478,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate closed alert email to management: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate closed alert email to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Request Closed Out — {houseNumber}",
             GetVacateClosedManagementTemplate(firstName, houseNumber));
     }
@@ -2507,7 +2507,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate settlement paid email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate settlement paid email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Settlement Payment Received — {houseNumber}",
             GetVacateSettlementPaidTenantTemplate(firstName, houseNumber));
     }
@@ -2536,7 +2536,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate refund paid email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate refund paid email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Refund Processed — {houseNumber}",
             GetVacateRefundPaidTenantTemplate(firstName, houseNumber));
     }
@@ -2565,7 +2565,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending first arrears warning email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending first arrears warning email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "Payment Reminder — Outstanding Balance",
             GetFirstWarningToVacateTemplate(firstName, arrearsAmount, overdueDays));
     }
@@ -2598,7 +2598,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending final arrears warning email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending final arrears warning email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "Final Notice — Immediate Payment Required",
             GetFinalWarningToVacateTemplate(firstName, arrearsAmount, overdueDays));
     }
@@ -2631,7 +2631,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending forced vacate notice email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending forced vacate notice email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Notice — {houseNumber}",
             GetForcedVacateNoticeTemplate(firstName, houseNumber, reason, vacateMonth, vacateYear));
     }
@@ -2662,7 +2662,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending vacate appeal denied email to tenant: {Email}", toEmail);
+        _logger.LogInformation("Sending vacate appeal denied email to tenant: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Vacate Appeal Reviewed — {houseNumber}",
             GetVacateAppealDeniedTenantTemplate(firstName, houseNumber, response));
     }
@@ -2712,7 +2712,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending viewing session request email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending viewing session request email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Viewing Session Requested — {houseNumber}",
             GetSessionRequestAgentTemplate(firstName, houseNumber, scheduledAt));
     }
@@ -2745,7 +2745,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending session confirmed email to explorer: {Email}", toEmail);
+        _logger.LogInformation("Sending session confirmed email to explorer: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Viewing Session Confirmed — {houseNumber}",
             GetSessionConfirmedExplorerTemplate(firstName, houseNumber, agentName, agentPhone, scheduledAt));
     }
@@ -2781,7 +2781,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending session declined alert to management: {Email}", toEmail);
+        _logger.LogInformation("Sending session declined alert to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Viewing Session Declined — {houseNumber}",
             GetSessionDeclinedManagementTemplate(firstName, houseNumber, agentName));
     }
@@ -2812,7 +2812,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending session reassigned email to explorer: {Email}", toEmail);
+        _logger.LogInformation("Sending session reassigned email to explorer: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Viewing Session Reassigned — {houseNumber}",
             GetSessionReassignedExplorerTemplate(firstName, houseNumber, agentName, agentPhone, scheduledAt));
     }
@@ -2848,7 +2848,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending session feedback prompt email to explorer: {Email}", toEmail);
+        _logger.LogInformation("Sending session feedback prompt email to explorer: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"How Was Your Viewing? — {houseNumber}",
             GetSessionFeedbackPromptTemplate(firstName, houseNumber, scheduledAt));
     }
@@ -2859,7 +2859,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending grouped session feedback prompt email to explorer: {Email}", toEmail);
+        _logger.LogInformation("Sending grouped session feedback prompt email to explorer: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, "How Was Your Viewing?",
             GetSessionFeedbackPromptGroupedTemplate(firstName, items));
     }
@@ -2915,7 +2915,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending explorer interest email to agent: {Email}", toEmail);
+        _logger.LogInformation("Sending explorer interest email to agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Explorer Interested — {houseNumber}",
             GetExplorerInterestAgentTemplate(firstName, houseNumber, flatName, availabilityText));
     }
@@ -2948,7 +2948,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending explorer interest FYI email to original session agent: {Email}", toEmail);
+        _logger.LogInformation("Sending explorer interest FYI email to original session agent: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"FYI — Explorer Interested in {houseNumber}",
             GetExplorerInterestOriginalAgentFyiTemplate(firstName, houseNumber, flatName, currentAgentName));
     }
@@ -2971,7 +2971,7 @@ public class EmailService : IEmailService
         var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
         SetPalette(palette);
         SetCompanyContext(await GetOrCreateCompanySettingsAsync());
-        _logger.LogInformation("Sending session capacity alert to management: {Email}", toEmail);
+        _logger.LogInformation("Sending session capacity alert to management: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
         await SendEmail(toEmail, $"Agent Capacity Alert — {scheduledDate}",
             GetSessionCapacityAlertTemplate(firstName, agentName, scheduledDate, maxSessionsPerDay));
     }

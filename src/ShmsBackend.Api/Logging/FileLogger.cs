@@ -18,8 +18,8 @@ public sealed class FileLoggingOptions
 /// <summary>
 /// Writes the API log to one file per Nairobi day (logs\api-2027-01-01.log) as well as the console, so a whole day
 /// can be opened and searched (the console window keeps only the last lines; Ronald, 1 Jan 2027).
-/// No extra package. The text is what the console already shows: emails are masked by LogMask and the SQL log has
-/// no parameter values (sensitive data logging is off), so no password, key or card number reaches the file.
+/// No extra package. Every email address and Kenyan phone number is masked on the way in (LogMask.Scrub), the SQL
+/// log has no parameter values (sensitive data logging is off), and passwords, keys and PINs are never logged.
 /// The per-query SQL lines are left out of the file: they are noise and fill it in minutes.
 /// </summary>
 public sealed class FileLoggerProvider : ILoggerProvider
@@ -60,8 +60,9 @@ public sealed class FileLoggerProvider : ILoggerProvider
             .Append(eat.ToString("yyyy-MM-dd HH:mm:ss.fff")).Append(' ')
             .Append(Short(level)).Append(' ')
             .Append(category).Append(": ")
-            .Append(message.Replace("\r", " ").Replace("\n", " "));
-        if (exception != null) line.Append(Environment.NewLine).Append(exception);
+            .Append(ShmsBackend.Api.Common.LogMask.Scrub(message).Replace("\r", " ").Replace("\n", " "));
+        // The file is kept for days: every email address and phone number is masked, even in exception text.
+        if (exception != null) line.Append(Environment.NewLine).Append(ShmsBackend.Api.Common.LogMask.Scrub(exception.ToString()));
 
         lock (_gate)
         {
