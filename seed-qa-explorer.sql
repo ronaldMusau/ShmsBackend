@@ -20,7 +20,8 @@ BEGIN
     RETURN;
 END
 
--- Three vacant houses that show on the public listing, on flats the test agent covers.
+-- Vacant houses that show on the public listing, on flats the test agent covers. Two are enough:
+-- the upcoming viewing reuses house A when there is no third house.
 DECLARE @Houses TABLE (N int IDENTITY(1,1), HouseId uniqueidentifier, Label nvarchar(200));
 INSERT INTO @Houses (HouseId, Label)
 SELECT TOP 3 h.Id, f.FlatName + N' / ' + h.HouseNumber
@@ -30,16 +31,16 @@ JOIN AgentFlats af ON af.FlatId = f.Id AND af.AgentId = @AgentId
 WHERE h.IsDeleted = 0 AND h.IsListingHidden = 0 AND h.OccupancyStatus = 'Vacant'  -- stored as text
 ORDER BY f.FlatName, h.HouseNumber;
 
-IF (SELECT COUNT(*) FROM @Houses) < 3
+IF (SELECT COUNT(*) FROM @Houses) < 2
 BEGIN
-    PRINT 'Fewer than 3 vacant listed houses on the test agent''s flats. Nothing changed.';
+    PRINT 'Fewer than 2 vacant listed houses on the test agent''s flats. Nothing changed.';
     SELECT * FROM @Houses;
     RETURN;
 END
 
 DECLARE @A uniqueidentifier = (SELECT HouseId FROM @Houses WHERE N = 1);
 DECLARE @B uniqueidentifier = (SELECT HouseId FROM @Houses WHERE N = 2);
-DECLARE @C uniqueidentifier = (SELECT HouseId FROM @Houses WHERE N = 3);
+DECLARE @C uniqueidentifier = ISNULL((SELECT HouseId FROM @Houses WHERE N = 3), @A);
 DECLARE @S1 uniqueidentifier = '7E570000-0000-0000-0006-000000000E01';
 DECLARE @S2 uniqueidentifier = '7E570000-0000-0000-0006-000000000E02';
 DECLARE @S3 uniqueidentifier = '7E570000-0000-0000-0006-000000000E03';
@@ -75,7 +76,8 @@ VALUES (NEWID(), @B, @ExplorerId, @Now);
 COMMIT;
 
 SELECT N, Label,
-       CASE N WHEN 1 THEN 'Closed 4 stars, no interest; Liked + comment'
+       CASE N WHEN 1 THEN 'Closed 4 stars, no interest; Liked + comment' + CASE WHEN @C = @A THEN '; also the accepted viewing in 7 days' ELSE '' END
               WHEN 2 THEN 'Closed 5 stars, interest sent; Disliked + bookmark'
               ELSE 'Accepted viewing in 7 days' END AS UsedFor
 FROM @Houses ORDER BY N;
+SELECT 'qa-explorer@shms-test.invalid created' AS Result;
