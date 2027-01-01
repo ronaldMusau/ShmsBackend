@@ -70,12 +70,17 @@ public class NotificationController : ControllerBase
         if (n.EntityId == null) return Ok(new { success = true, data = new { opens = true, exists = true } });
 
         var eid = n.EntityId.Value;
+        // A tenant who came back for a new tenancy can't open the requests, notices or payments of the earlier one, so
+        // their old notifications say "no longer available" instead of opening an empty page (1 Jan 2027).
+        int? cycle = null;
+        if (GetUserRole() == NotificationAudience.Tenant && Guid.TryParse(userId, out var tenantId))
+            cycle = await _db.Tenants.AsNoTracking().Where(t => t.Id == tenantId).Select(t => (int?)t.TenancyCycle).FirstOrDefaultAsync();
         bool? exists = n.EntityType switch
         {
-            "Complaint" => await _db.Complaints.AnyAsync(x => x.Id == eid),
-            "Vacate" => await _db.VacateRequests.AnyAsync(x => x.Id == eid),
+            "Complaint" => await _db.Complaints.AnyAsync(x => x.Id == eid && (cycle == null || x.TenancyCycle == cycle)),
+            "Vacate" => await _db.VacateRequests.AnyAsync(x => x.Id == eid && (cycle == null || x.TenancyCycle == cycle)),
             "Flat" or "FlatEdit" => await _db.Flats.AnyAsync(x => x.Id == eid),
-            "Payment" or "PaymentReversed" or "PointsEarned" => await _db.Payments.AnyAsync(x => x.Id == eid),
+            "Payment" or "PaymentReversed" or "PointsEarned" => await _db.Payments.AnyAsync(x => x.Id == eid && (cycle == null || x.TenancyCycle == cycle)),
             "ListingViewingSession" => await _db.ListingViewingSessions.AnyAsync(x => x.Id == eid),
             "ExplorerInterest" => await _db.ExplorerInterests.AnyAsync(x => x.Id == eid),
             "Payout" => await _db.B2CPayouts.AnyAsync(x => x.Id == eid),
