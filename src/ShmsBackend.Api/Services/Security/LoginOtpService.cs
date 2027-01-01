@@ -242,7 +242,7 @@ public class LoginOtpService : ILoginOtpService
         var existing = _protector.Unprotect(ch.PendingSecretEnc);
         if (existing != null) secret = existing;
         else { secret = _totp.NewSecret(); ch.PendingSecretEnc = _protector.Protect(secret); await _db.SaveChangesAsync(); }
-        return new EnrolStart(OtpResult.Ok, secret, _totp.BuildUri(admin.Email, secret), admin);
+        return new EnrolStart(OtpResult.Ok, secret, _totp.BuildUri(admin.Email, secret, admin.UserType.ToString()), admin);
     }
 
     public async Task<EnrolDone> ConfirmEnrolAsync(Guid challengeId, string code, string? ip)

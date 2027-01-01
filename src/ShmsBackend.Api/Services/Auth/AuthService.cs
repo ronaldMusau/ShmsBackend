@@ -85,7 +85,7 @@ public class AuthService : IAuthService
         (type is UserType.SuperAdmin or UserType.Admin) == staffPortal;
 
     /// <summary>TEMPORARY switch (29 Dec 2026): true skips the staff second sign-in step. Never works outside Development.</summary>
-    private static readonly bool SkipSecondStepTemporarily = true;
+    private static readonly bool SkipSecondStepTemporarily = false;
 
     private static bool IsDevelopmentMachine() =>
         string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Development", StringComparison.OrdinalIgnoreCase);

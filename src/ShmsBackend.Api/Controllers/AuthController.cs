@@ -206,7 +206,7 @@ public class AuthController : ControllerBase
         var secret = totp.NewSecret();
         // Nothing is stored yet: the new secret travels back sealed, bound to this person and valid for 10 minutes.
         var pending = protector.Protect($"{admin.Id:N}|{DateTime.UtcNow.AddMinutes(10).Ticks}|{secret}");
-        return Ok(new { success = true, pending, secret, otpAuthUri = totp.BuildUri(admin.Email, secret), account = admin.Email });
+        return Ok(new { success = true, pending, secret, otpAuthUri = totp.BuildUri(admin.Email, secret, admin.UserType.ToString()), account = totp.AccountLabel(admin.Email, admin.UserType.ToString()) });
     }
 
     [Authorize]

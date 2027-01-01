@@ -9,7 +9,10 @@ namespace ShmsBackend.Api.Services.Security;
 public interface IAuthenticatorService
 {
     string NewSecret();
-    string BuildUri(string email, string secret);
+    /// <summary>The QR code's text. With a role the entry is named "Romah Estates: Manager · email", so one person's
+    /// several staff accounts can be told apart in the authenticator app (1 Jan 2027). Entries made before keep their name.</summary>
+    string BuildUri(string email, string secret, string? role = null);
+    string AccountLabel(string email, string? role);
     /// <summary>Returns the matching time step, or null. A step at or below lastStep is refused (a code works once).</summary>
     long? VerifyCode(string secret, string code, long lastStep);
     Task<List<string>> CreateRecoveryCodesAsync(Guid adminId);
@@ -41,8 +44,12 @@ public class AuthenticatorService : IAuthenticatorService
 
     public string NewSecret() => Base32(RandomNumberGenerator.GetBytes(20));
 
-    public string BuildUri(string email, string secret)
-        => $"otpauth://totp/{Uri.EscapeDataString(Issuer)}:{Uri.EscapeDataString(email)}?secret={secret}&issuer={Uri.EscapeDataString(Issuer)}&algorithm=SHA1&digits=6&period=30";
+    public string AccountLabel(string email, string? role) =>
+        string.IsNullOrWhiteSpace(role) ? email
+            : $"{string.Concat(role.Select((c, i) => i > 0 && char.IsUpper(c) ? " " + c : c.ToString()))} · {email}";
+
+    public string BuildUri(string email, string secret, string? role = null)
+        => $"otpauth://totp/{Uri.EscapeDataString(Issuer)}:{Uri.EscapeDataString(AccountLabel(email, role))}?secret={secret}&issuer={Uri.EscapeDataString(Issuer)}&algorithm=SHA1&digits=6&period=30";
 
     public long? VerifyCode(string secret, string code, long lastStep)
     {
