@@ -372,34 +372,6 @@ public class AuthController : ControllerBase
         return Ok(result);
     }
 
-    [AllowAnonymous]
-    [HttpPost("request-password-reset")]
-    [EnableRateLimiting("auth-sensitive")]
-    public async Task<IActionResult> RequestPasswordReset([FromBody] RequestPasswordResetDto requestPasswordResetDto)
-    {
-        if (!ModelState.IsValid)
-        {
-            return BadRequest(ModelState);
-        }
-
-        var result = await _authService.RequestPasswordResetAsync(requestPasswordResetDto);
-        return Ok(result);
-    }
-
-    [HttpPost("reset-password")]
-    [EnableRateLimiting("auth-sensitive")]
-    [AllowAnonymous]
-    public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto dto)
-    {
-        if (!ModelState.IsValid)
-            return BadRequest(ModelState);
-
-        var result = await _authService.ResetPasswordAsync(dto);
-        if (!result.Success)
-            return BadRequest(result);
-        return Ok(result);
-    }
-
     [HttpPost("change-password")]
     [Authorize]
     public async Task<IActionResult> ChangePassword([FromBody] ChangePasswordDto dto)

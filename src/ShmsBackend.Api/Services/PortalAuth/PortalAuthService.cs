@@ -109,7 +109,7 @@ public class PortalAuthService : IPortalAuthService
             {
                 _logger.LogWarning("Portal login attempt for locked-out account: {Email}", ShmsBackend.Api.Common.LogMask.Email(dto.Email));
                 return ApiResponse<PortalAuthResponse>.FailureResponse(
-                    "This account is locked due to too many failed login attempts. Please reset your password to regain access.");
+                    "This account is locked. Reset your password to open it again.");
             }
 
             if (user.IsDeleted)
@@ -155,7 +155,7 @@ public class PortalAuthService : IPortalAuthService
                     }
 
                     return ApiResponse<PortalAuthResponse>.FailureResponse(nowLockedOut
-                        ? "This account is locked due to too many failed login attempts. Please reset your password to regain access."
+                        ? "This account is locked. Reset your password to open it again."
                         : "Invalid email, password, or account type.");
                 }
 
@@ -472,116 +472,6 @@ public class PortalAuthService : IPortalAuthService
             _logger.LogError(ex, "Error during portal logout");
             return ApiResponse<string>.FailureResponse(
                 "An error occurred during logout. Please try again.");
-        }
-    }
-
-    public async Task<ApiResponse<string>> RequestPasswordResetAsync(PortalRequestPasswordResetDto dto)
-    {
-        // Always return the same message to prevent user enumeration
-        const string genericMessage =
-            "If an account exists with this email, a password reset code has been sent.";
-
-        try
-        {
-            var user = await _unitOfWork.PortalUsers.GetByEmailAndTypeAsync(
-                dto.Email, dto.PortalUserType);
-
-            if (user == null || !user.IsActive)
-            {
-                _logger.LogWarning("Portal password reset request for unknown/inactive: {Email} {Type}",
-                    ShmsBackend.Api.Common.LogMask.Email(dto.Email), dto.PortalUserType);
-                return ApiResponse<string>.SuccessResponse(genericMessage, "Password reset requested");
-            }
-
-            // 6-digit OTP, single use, 15-minute expiry — stored hashed, never in plaintext
-            var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
-            user.PasswordResetToken = BCrypt.Net.BCrypt.HashPassword(otp, 12);
-            user.PasswordResetTokenExpiry = DateTime.UtcNow.AddMinutes(15);
-            user.PasswordResetAttempts = 0;
-            await _unitOfWork.PortalUsers.UpdateAsync(user);
-            await _unitOfWork.SaveChangesAsync();
-
-            var emailSent = await _emailService.SendPasswordResetOtpEmailAsync(
-                user.Email, user.FirstName, otp);
-
-            if (!emailSent)
-            {
-                _logger.LogError("Failed to send password reset email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(user.Email));
-            }
-
-            _logger.LogInformation("Portal password reset OTP issued for {Email} {Type}",
-                ShmsBackend.Api.Common.LogMask.Email(user.Email), user.PortalUserType);
-
-            return ApiResponse<string>.SuccessResponse(genericMessage, "Password reset requested");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error during portal password reset request for {Email}", ShmsBackend.Api.Common.LogMask.Email(dto.Email));
-            return ApiResponse<string>.FailureResponse(
-                "An error occurred. Please try again.");
-        }
-    }
-
-    public async Task<ApiResponse<string>> ResetPasswordAsync(PortalResetPasswordDto dto)
-    {
-        try
-        {
-            var user = await _unitOfWork.PortalUsers.GetByEmailAndTypeAsync(
-                dto.Email, dto.PortalUserType);
-
-            if (user == null)
-                return ApiResponse<string>.FailureResponse("Invalid request.");
-
-            if (string.IsNullOrEmpty(user.PasswordResetToken))
-                return ApiResponse<string>.FailureResponse("Invalid OTP code.");
-
-            if (user.PasswordResetTokenExpiry == null || user.PasswordResetTokenExpiry < DateTime.UtcNow)
-                return ApiResponse<string>.FailureResponse(
-                    "OTP code has expired. Please request a new one.");
-
-            if (!BCrypt.Net.BCrypt.Verify(dto.Otp, user.PasswordResetToken))
-            {
-                user.PasswordResetAttempts++;
-                if (user.PasswordResetAttempts >= 5)
-                {
-                    user.PasswordResetToken = null;
-                    user.PasswordResetTokenExpiry = null;
-                    user.PasswordResetAttempts = 0;
-                    await _unitOfWork.PortalUsers.UpdateAsync(user);
-                    await _unitOfWork.SaveChangesAsync();
-                    return ApiResponse<string>.FailureResponse(
-                        "Too many incorrect attempts. Please request a new OTP code.");
-                }
-                await _unitOfWork.PortalUsers.UpdateAsync(user);
-                await _unitOfWork.SaveChangesAsync();
-                return ApiResponse<string>.FailureResponse("Invalid OTP code.");
-            }
-
-            // Hash with cost 12, clear OTP (single use), restore access for a locked-out account
-            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword, 12);
-            user.PasswordResetToken = null;
-            user.PasswordResetTokenExpiry = null;
-            user.PasswordResetAttempts = 0;
-            user.FailedLoginAttempts = 0;
-            user.IsLockedOut = false;
-            user.UpdatedAt = DateTime.UtcNow;
-            // A reset is often done because someone else got in: sign the account out on every device.
-            await _sessions.EndAllAsync(user.Id, SessionKinds.Portal, SessionEndReasons.PasswordReset);
-
-            await _unitOfWork.PortalUsers.UpdateAsync(user);
-            await _unitOfWork.SaveChangesAsync();
-
-            _logger.LogInformation("Portal password reset successful for {Email} {Type}",
-                ShmsBackend.Api.Common.LogMask.Email(user.Email), user.PortalUserType);
-
-            return ApiResponse<string>.SuccessResponse(
-                "Password reset successfully.", "Password updated");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error during portal password reset for {Email}", ShmsBackend.Api.Common.LogMask.Email(dto.Email));
-            return ApiResponse<string>.FailureResponse(
-                "An error occurred. Please try again.");
         }
     }
 

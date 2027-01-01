@@ -61,6 +61,7 @@ public class ShmsDbContext : DbContext
     public DbSet<LoginActivity> LoginActivities { get; set; }
     public DbSet<LoginChallenge> LoginChallenges { get; set; }
     public DbSet<UserSession> UserSessions { get; set; }
+    public DbSet<PasswordResetLink> PasswordResetLinks { get; set; }
     public DbSet<AdminRecoveryCode> AdminRecoveryCodes { get; set; }
     public DbSet<NotificationPreference> NotificationPreferences { get; set; }
     public DbSet<PushSubscription> PushSubscriptions { get; set; }
@@ -493,6 +494,21 @@ public class ShmsDbContext : DbContext
             entity.HasIndex(e => e.TokenHash).IsUnique();
             entity.HasIndex(e => e.PreviousTokenHash);
             entity.HasIndex(e => new { e.UserId, e.UserKind, e.RevokedAt });
+        });
+
+        modelBuilder.Entity<PasswordResetLink>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.Kind).IsRequired().HasMaxLength(10);
+            entity.Property(e => e.Scope).IsRequired().HasMaxLength(20);
+            entity.Property(e => e.Email).IsRequired().HasMaxLength(256);
+            entity.Property(e => e.TokenHash).IsRequired().HasMaxLength(64);
+            entity.Property(e => e.UsedAt).IsConcurrencyToken();
+            entity.Property(e => e.AccountIds).HasMaxLength(400);
+            entity.Property(e => e.IpAddress).HasMaxLength(45);
+            entity.Property(e => e.UserAgent).HasMaxLength(256);
+            entity.HasIndex(e => e.TokenHash).IsUnique();
+            entity.HasIndex(e => new { e.Email, e.Scope, e.Kind, e.CreatedAt });
         });
 
         modelBuilder.Entity<PushSubscription>(entity =>

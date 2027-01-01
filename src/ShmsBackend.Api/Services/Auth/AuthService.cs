@@ -90,6 +90,10 @@ public class AuthService : IAuthService
     private static bool IsDevelopmentMachine() =>
         string.Equals(Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT"), "Development", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>True while the temporary switch above is on and this is a developer machine. The password reset uses it too,
+    /// so staff authenticator codes are asked for again as soon as the switch is turned off.</summary>
+    internal static bool SecondStepSkipped() => SkipSecondStepTemporarily && IsDevelopmentMachine();
+
     public async Task<ApiResponse<AuthResponse>> LoginAsync(LoginDto loginDto, string? ip = null)
     {
         if (loginDto.SelectedUserType == null)
@@ -111,7 +115,7 @@ public class AuthService : IAuthService
             {
                 _logger.LogWarning("Login attempt for locked-out account: {Email}", ShmsBackend.Api.Common.LogMask.Email(loginDto.Email));
                 return ApiResponse<AuthResponse>.FailureResponse(
-                    "This account is locked due to too many failed login attempts. Please reset your password to regain access.");
+                    "This account is locked. Reset your password to open it again.");
             }
 
             if (admin.IsDeleted)
@@ -152,7 +156,7 @@ public class AuthService : IAuthService
                     }
 
                     return ApiResponse<AuthResponse>.FailureResponse(nowLockedOut
-                        ? "This account is locked due to too many failed login attempts. Please reset your password to regain access."
+                        ? "This account is locked. Reset your password to open it again."
                         : "Invalid email, password, or user type");
                 }
 
@@ -250,7 +254,7 @@ public class AuthService : IAuthService
                 _logger.LogWarning("Staff login (no role): wrong password for {Email} ({Count} accounts)",
                     ShmsBackend.Api.Common.LogMask.Email(dto.Email), accounts.Count);
                 return ApiResponse<AuthResponse>.FailureResponse(newlyLocked.Count > 0
-                    ? "This account is locked due to too many failed login attempts. Please reset your password to regain access."
+                    ? "This account is locked. Reset your password to open it again."
                     : InvalidEmailOrPassword);
             }
 
@@ -471,98 +475,6 @@ public class AuthService : IAuthService
             _logger.LogError(ex, "Error during logout");
             return ApiResponse<string>.FailureResponse(
                 "An error occurred during logout. Please try again.");
-        }
-    }
-
-    public async Task<ApiResponse<string>> RequestPasswordResetAsync(RequestPasswordResetDto requestPasswordResetDto)
-    {
-        try
-        {
-            var admin = await _unitOfWork.Admins.GetByEmailAndTypeAsync(requestPasswordResetDto.Email, requestPasswordResetDto.UserType);
-
-            if (admin == null || !admin.IsActive)
-            {
-                _logger.LogWarning("Password reset requested for non-existent/inactive email: {Email}",
-                    ShmsBackend.Api.Common.LogMask.Email(requestPasswordResetDto.Email));
-                return ApiResponse<string>.SuccessResponse(
-                    "If an account exists with this email, a password reset link has been sent",
-                    "Password reset email sent");
-            }
-
-            var otp = RandomNumberGenerator.GetInt32(100000, 1000000).ToString();
-            admin.PasswordResetToken = BCrypt.Net.BCrypt.HashPassword(otp, 12);
-            admin.PasswordResetTokenExpiry = DateTime.UtcNow.AddMinutes(15);
-            admin.PasswordResetAttempts = 0;
-            await _unitOfWork.Admins.UpdateAsync(admin);
-            await _unitOfWork.SaveChangesAsync();
-
-            await _emailService.SendPasswordResetOtpEmailAsync(admin.Email, admin.FirstName, otp);
-
-            _logger.LogInformation("Password reset OTP requested for: {Email}", ShmsBackend.Api.Common.LogMask.Email(admin.Email));
-            return ApiResponse<string>.SuccessResponse(
-                "If an account exists with this email, a password reset link has been sent",
-                "Password reset email sent");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error during password reset request for email: {Email}",
-                ShmsBackend.Api.Common.LogMask.Email(requestPasswordResetDto.Email));
-            return ApiResponse<string>.FailureResponse("An error occurred. Please try again.");
-        }
-    }
-
-    public async Task<ApiResponse<string>> ResetPasswordAsync(ResetPasswordDto dto)
-    {
-        try
-        {
-            var admin = await _unitOfWork.Admins.GetByEmailAndTypeAsync(dto.Email, dto.UserType);
-            if (admin == null)
-                return ApiResponse<string>.FailureResponse("Invalid request.");
-
-            if (string.IsNullOrEmpty(admin.PasswordResetToken))
-                return ApiResponse<string>.FailureResponse("Invalid OTP code.");
-
-            if (admin.PasswordResetTokenExpiry == null || admin.PasswordResetTokenExpiry < DateTime.UtcNow)
-                return ApiResponse<string>.FailureResponse("OTP code has expired. Please request a new one.");
-
-            if (!BCrypt.Net.BCrypt.Verify(dto.Otp, admin.PasswordResetToken))
-            {
-                admin.PasswordResetAttempts++;
-                if (admin.PasswordResetAttempts >= 5)
-                {
-                    admin.PasswordResetToken = null;
-                    admin.PasswordResetTokenExpiry = null;
-                    admin.PasswordResetAttempts = 0;
-                    await _unitOfWork.Admins.UpdateAsync(admin);
-                    await _unitOfWork.SaveChangesAsync();
-                    return ApiResponse<string>.FailureResponse(
-                        "Too many incorrect attempts. Please request a new OTP code.");
-                }
-                await _unitOfWork.Admins.UpdateAsync(admin);
-                await _unitOfWork.SaveChangesAsync();
-                return ApiResponse<string>.FailureResponse("Invalid OTP code.");
-            }
-
-            admin.PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.NewPassword, 12);
-            admin.PasswordResetToken = null;
-            admin.PasswordResetTokenExpiry = null;
-            admin.PasswordResetAttempts = 0;
-            admin.FailedLoginAttempts = 0;
-            admin.IsLockedOut = false;
-            admin.UpdatedAt = DateTime.UtcNow;
-            // A reset is often done because someone else got in: sign the account out on every device.
-            await _sessions.EndAllAsync(admin.Id, SessionKinds.Admin, SessionEndReasons.PasswordReset);
-
-            await _unitOfWork.Admins.UpdateAsync(admin);
-            await _unitOfWork.SaveChangesAsync();
-
-            _logger.LogInformation("Password reset successful for: {Email} type: {Type}", ShmsBackend.Api.Common.LogMask.Email(dto.Email), dto.UserType);
-            return ApiResponse<string>.SuccessResponse("Password reset successfully.", "Password updated");
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Error during password reset for: {Email}", ShmsBackend.Api.Common.LogMask.Email(dto.Email));
-            return ApiResponse<string>.FailureResponse("An error occurred. Please try again.");
         }
     }
 

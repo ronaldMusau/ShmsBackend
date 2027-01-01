@@ -94,6 +94,7 @@ builder.Services.AddScoped<IPortalAuthService, PortalAuthService>();
 // One row per signed-in device (UserSessions). Every sign-in, renewal and sign-out goes through this.
 builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ISessionStore, SessionStore>();
+builder.Services.AddScoped<IPasswordResetService, PasswordResetService>();
 builder.Services.AddScoped<INewDeviceAlert, NewDeviceAlert>();   // new-device email + bell notification
 
 // Weekly shared password — singleton in-memory plaintext cache + scoped service + hourly rotation scheduler

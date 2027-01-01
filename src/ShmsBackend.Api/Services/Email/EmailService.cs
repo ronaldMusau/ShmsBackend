@@ -240,6 +240,34 @@ public class EmailService : IEmailService
             GetAccountLockedTemplate(firstName));
     }
 
+    public async Task<bool> SendPasswordResetLinkEmailAsync(string toEmail, string firstName, string resetLink)
+    {
+        var palette = await ResolveEmailPaletteAsync(null, false);
+        SetPalette(palette);
+        SetCompanyContext(await GetOrCreateCompanySettingsAsync());
+        // Never log the link: it works as a key until it is used or expires.
+        _logger.LogInformation("Sending password reset link email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
+        return await SendEmail(toEmail, "Reset your Romah Estates password", GetPasswordResetLinkTemplate(firstName, resetLink));
+    }
+
+    public async Task<bool> SendPasswordChangedEmailAsync(string toEmail, string firstName, PasswordChangedEmail details)
+    {
+        var palette = await ResolveEmailPaletteAsync(null, false);
+        SetPalette(palette);
+        SetCompanyContext(await GetOrCreateCompanySettingsAsync());
+        _logger.LogInformation("Sending password changed email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
+        return await SendEmail(toEmail, "Your Romah Estates password was changed", GetPasswordChangedTemplate(firstName, details));
+    }
+
+    public async Task<bool> SendAccountsLockedByOwnerEmailAsync(string toEmail, string firstName, IReadOnlyList<string> accounts, string forgotPasswordUrl)
+    {
+        var palette = await ResolveEmailPaletteAsync(null, false);
+        SetPalette(palette);
+        SetCompanyContext(await GetOrCreateCompanySettingsAsync());
+        _logger.LogInformation("Sending accounts locked (not me) email to: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
+        return await SendEmail(toEmail, "Your Romah Estates accounts are locked", GetAccountsLockedByOwnerTemplate(firstName, accounts, forgotPasswordUrl));
+    }
+
     public async Task<bool> SendAppPinResetEmailAsync(string toEmail, string firstName, string? userId)
     {
         var palette = await ResolveEmailPaletteAsync(userId, true);
@@ -1385,6 +1413,57 @@ public class EmailService : IEmailService
 {SmallNote("If you did not try to sign in, we recommend resetting your password as a precaution.")}";
 
         return WrapInLayout("Security Alert — Account Locked", inner);
+    }
+
+    // ── Password reset link (1 Jan 2027) ─────────────────────────────────────
+
+    private string GetPasswordResetLinkTemplate(string firstName, string resetLink)
+    {
+        var inner = $@"
+{H2($"Hello {System.Net.WebUtility.HtmlEncode(firstName)},")}
+{Para("We received a request to reset the password of your Romah Estates account. Press the button to choose which accounts to reset and set a new password:")}
+{GoldButton(resetLink, "RESET MY PASSWORD")}
+{Para("The link works once. If it has expired, ask for a new one on the sign-in page.")}
+{Divider()}
+{SmallNote("If you did not ask for this, ignore this email. Your password stays the same.")}";
+        return WrapInLayout("Password Reset — Romah Estates", inner);
+    }
+
+    private string GetPasswordChangedTemplate(string firstName, PasswordChangedEmail d)
+    {
+        var when = ShmsBackend.Api.Utilities.Eat.From(d.WhenUtc).ToString("d MMM yyyy, h:mm tt");
+        var accounts = string.Join(", ", d.Accounts.Select(System.Net.WebUtility.HtmlEncode));
+        var inner = $@"
+{H2($"Password changed, {System.Net.WebUtility.HtmlEncode(firstName)}")}
+{Para("The password of your Romah Estates account was reset, and every device signed in to it was signed out.")}
+{GoldBox($@"
+  <p style='color:{ColourTextMuted};font-size:12px;letter-spacing:1px;margin:0 0 8px 0;'>DETAILS</p>
+  <p style='margin:0 0 6px 0;font-size:15px;color:{ColourTextSec};'><strong>Accounts:</strong> {accounts}</p>
+  <p style='margin:0 0 6px 0;font-size:15px;color:{ColourTextSec};'><strong>When:</strong> {when} (EAT)</p>
+  <p style='margin:0;font-size:15px;color:{ColourTextSec};'><strong>Device:</strong> {System.Net.WebUtility.HtmlEncode(d.DeviceName)}</p>
+")}
+{Para("If this was you, there is nothing more to do.")}
+{Para("<strong>If this was not you</strong>, press the button below. We lock these accounts and sign them out everywhere, then you reset your password to open them again.")}
+{GoldButton(d.NotMeUrl, "THIS WASN'T ME")}
+{Divider()}
+{SmallNote("Never share your password or the links we email you with anyone, including Romah Estates staff.")}";
+        return WrapInLayout("Password changed — Romah Estates", inner);
+    }
+
+    private string GetAccountsLockedByOwnerTemplate(string firstName, IReadOnlyList<string> accounts, string forgotPasswordUrl)
+    {
+        var list = string.Join(", ", accounts.Select(System.Net.WebUtility.HtmlEncode));
+        var inner = $@"
+{H2($"Accounts locked, {System.Net.WebUtility.HtmlEncode(firstName)}")}
+{Para($"As you asked, these Romah Estates accounts are now locked and signed out on every device: <strong>{list}</strong>.")}
+{GoldBox($@"
+  <p style='color:{ColourTextMuted};font-size:12px;letter-spacing:1px;margin:0 0 8px 0;'>TO OPEN THEM AGAIN</p>
+  <p style='margin:0;font-size:15px;color:{ColourTextSec};'>Reset your password. Once it is reset, the accounts open again with the new password.</p>
+")}
+{GoldButton(forgotPasswordUrl, "RESET MY PASSWORD")}
+{Divider()}
+{SmallNote("If someone else can read your email, change your email password first.")}";
+        return WrapInLayout("Accounts locked — Romah Estates", inner);
     }
 
     // ── App PIN Reset Template ──────────────────────────────────────────────

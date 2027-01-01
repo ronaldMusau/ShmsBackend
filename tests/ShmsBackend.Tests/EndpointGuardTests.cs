@@ -49,7 +49,10 @@ public class EndpointGuardTests
             "PublicHouseTypeController", "PushConfigController", "PaymentController",
             // PayoutsController: only its two M-Pesa B2C callbacks (Result, Timeout) are anonymous, by design.
             // Each answers 404 unless the secret in the URL is right, and both are rate-limited.
-            "PayoutsController"
+            "PayoutsController",
+            // PasswordResetController (1 Jan 2027): forgot password can't need a sign-in. The request always answers the same;
+            // every other action needs the emailed link's one-time code (only its SHA-256 is stored), and all are rate-limited.
+            "PasswordResetController"
         };
         var unexpected = actual.Where(a => !allowedControllers.Any(c => a.StartsWith(c + "."))).ToList();
         Assert.True(unexpected.Count == 0,

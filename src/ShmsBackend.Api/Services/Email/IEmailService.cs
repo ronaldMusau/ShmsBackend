@@ -14,6 +14,12 @@ public interface IEmailService
     Task<bool> SendConfirmNewEmailAsync(string toEmail, string firstName, string confirmationLink);
     Task<bool> SendExplorerWelcomeEmailAsync(string toEmail, string firstName, string loginUrl);
     Task<bool> SendAccountLockedEmailAsync(string toEmail, string firstName);
+    /// <summary>Always sent (security): the one-time link to reset the password of this email's accounts.</summary>
+    Task<bool> SendPasswordResetLinkEmailAsync(string toEmail, string firstName, string resetLink);
+    /// <summary>Always sent (security): a reset changed these accounts' password; carries the "This wasn't me" link.</summary>
+    Task<bool> SendPasswordChangedEmailAsync(string toEmail, string firstName, PasswordChangedEmail details);
+    /// <summary>Always sent (security): the person pressed "This wasn't me" and these accounts are now locked.</summary>
+    Task<bool> SendAccountsLockedByOwnerEmailAsync(string toEmail, string firstName, IReadOnlyList<string> accounts, string forgotPasswordUrl);
     /// <summary>Always sent (security): staff reset this person's phone app PIN.</summary>
     Task<bool> SendAppPinResetEmailAsync(string toEmail, string firstName, string? userId);
     /// <summary>Always sent (security): a sign-in from a browser or phone this account has never used.</summary>
@@ -105,4 +111,6 @@ public interface IEmailService
 public record SecurityAlertEmail(string EventType, string Severity, string Summary, string? Ip, DateTime WhenUtc);
 
 /// <summary>What the new-device email shows: which device, when, from where, and where to change the password.</summary>
+public record PasswordChangedEmail(IReadOnlyList<string> Accounts, DateTime WhenUtc, string DeviceName, string? Ip, string NotMeUrl);
+
 public record NewDeviceSignInEmail(string DeviceName, DateTime WhenUtc, string? Ip, string ChangePasswordUrl);

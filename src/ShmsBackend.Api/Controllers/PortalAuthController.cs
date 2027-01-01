@@ -172,40 +172,6 @@ public class PortalAuthController : ControllerBase
     }
 
     /// <summary>
-    /// Sends a 6-digit OTP to the registered email for password reset.
-    /// </summary>
-    [AllowAnonymous]
-    [HttpPost("request-password-reset")]
-    [EnableRateLimiting("auth-sensitive")]
-    public async Task<IActionResult> RequestPasswordReset([FromBody] PortalRequestPasswordResetDto dto)
-    {
-        if (!ModelState.IsValid)
-            return BadRequest(ModelState);
-
-        var result = await _portalAuthService.RequestPasswordResetAsync(dto);
-        return Ok(result);
-    }
-
-    /// <summary>
-    /// Resets the password using the OTP received by email.
-    /// OTP is single-use and expires in 15 minutes.
-    /// </summary>
-    [AllowAnonymous]
-    [HttpPost("reset-password")]
-    [EnableRateLimiting("auth-sensitive")]
-    public async Task<IActionResult> ResetPassword([FromBody] PortalResetPasswordDto dto)
-    {
-        if (!ModelState.IsValid)
-            return BadRequest(ModelState);
-
-        var result = await _portalAuthService.ResetPasswordAsync(dto);
-        if (!result.Success)
-            return BadRequest(result);
-
-        return Ok(result);
-    }
-
-    /// <summary>
     /// Verifies the email address of a Landlord, Agent, or Tenant using the token sent by email.
     /// </summary>
     [HttpPost("verify-email")]
