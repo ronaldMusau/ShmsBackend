@@ -504,6 +504,25 @@ builder.Services.AddControllers()
     .AddJsonOptions(options =>
     {
         options.JsonSerializerOptions.Converters.Add(new UtcDateTimeConverter());
+    })
+    // A refused field (for example "must be a whole number of shillings") used to come back only inside "errors",
+    // and screens that show "message" showed nothing (staff complaint billing, 1 Jan 2027). Same reply, plus
+    // success = false and message = the first problem in plain words. "errors" is kept for screens that read it.
+    .ConfigureApiBehaviorOptions(o => o.InvalidModelStateResponseFactory = ctx =>
+    {
+        var errors = ctx.ModelState
+            .Where(e => e.Value?.Errors.Count > 0)
+            .ToDictionary(e => e.Key, e => e.Value!.Errors.Select(x => string.IsNullOrWhiteSpace(x.ErrorMessage) ? "Not a valid value." : x.ErrorMessage).ToArray());
+        var first = errors.Values.SelectMany(v => v).FirstOrDefault() ?? "Some details are not valid.";
+        // Field names like "BillableAmount" read badly on screen; the message itself already names the field.
+        return new Microsoft.AspNetCore.Mvc.BadRequestObjectResult(new
+        {
+            success = false,
+            message = first,
+            title = "One or more validation errors occurred.",
+            status = 400,
+            errors
+        });
     });
 
 // Add SignalR

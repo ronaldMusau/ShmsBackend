@@ -26,8 +26,32 @@ public sealed class WholeShillingsAttribute : ValidationAttribute
 
     public override string FormatErrorMessage(string name) =>
         AllowZero
-            ? $"{name} must be a whole number of shillings (no cents)."
-            : $"{name} must be a whole number of shillings, KES 1 or more (no cents).";
+            ? $"{Friendly(name)} must be a whole number of shillings (no cents)."
+            : $"{Friendly(name)} must be a whole number of shillings, KES 1 or more (no cents).";
+
+    /// <summary>A field name people can read: "RentFee" → "Rent", "BillableAmount" → "The amount" (the UI sweep found
+    /// "RentFee must be…" on screen).</summary>
+    public static string Friendly(string name)
+    {
+        var known = name switch
+        {
+            "RentFee" or "NewRentFee" => "Rent",
+            "DepositFee" or "NewDepositFee" => "Deposit",
+            "BillableAmount" or "Amount" or "AmountToPay" => "The amount",
+            "ServiceCharge" or "ChargeAmount" => "The service charge",
+            _ => null
+        };
+        if (known != null) return known;
+        // Split PascalCase into words: "AssessedAmount" → "Assessed amount".
+        var sb = new System.Text.StringBuilder();
+        for (var i = 0; i < name.Length; i++)
+        {
+            var c = name[i];
+            if (i > 0 && char.IsUpper(c)) { sb.Append(' ').Append(char.ToLowerInvariant(c)); }
+            else sb.Append(c);
+        }
+        return sb.Length == 0 ? "The amount" : sb.ToString();
+    }
 
     public static bool IsWhole(decimal amount) => amount >= 1 && decimal.Truncate(amount) == amount;
 }
