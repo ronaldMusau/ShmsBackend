@@ -57,16 +57,22 @@ public class VacateNoticeService
         for (var i = lastBilledIndex + 1; i <= vacateYear * 12 + vacateMonth; i++)
             covered.Add(MonthLabel((i - 1) / 12, (i - 1) % 12 + 1));
 
-        var rows = await _context.Payments.AsNoTracking()
+        // Only the rent part of the first payment can be paid ahead; its deposit part never is.
+        var rows = (await _context.Payments.AsNoTracking()
             .Where(p => p.TenantId == tenant.Id && p.HouseId == house.Id && p.TenancyCycle == tenant.TenancyCycle
-                && !p.IsDeleted && !p.IsInitialPayment && p.AmountPaid > 0)
-            .Select(p => new { p.Year, p.Month, p.AmountPaid })
-            .ToListAsync();
+                && !p.IsDeleted && p.AmountPaid > 0)
+            .Select(p => new { p.Year, p.Month, p.AmountPaid, p.IsInitialPayment, p.DepositAmount })
+            .ToListAsync())
+            .Select(p => new { p.Year, p.Month, p.IsInitialPayment,
+                AmountPaid = p.IsInitialPayment ? Math.Max(0m, p.AmountPaid - (p.DepositAmount ?? 0m)) : p.AmountPaid })
+            .Where(p => p.AmountPaid > 0)
+            .ToList();
         var forfeitMonths = rows
             .Where(r => r.Year * 12 + r.Month > lastBilledIndex)
             .OrderBy(r => r.Year).ThenBy(r => r.Month)
             .Select(r => new VacateBreakdownMonth(MonthLabel(r.Year, r.Month), r.AmountPaid,
-                r.Year * 12 + r.Month > vacateYear * 12 + vacateMonth ? "after your moving-out month" : "a month your deposit covers"))
+                r.Year * 12 + r.Month > vacateYear * 12 + vacateMonth ? "after your moving-out month"
+                : r.IsInitialPayment ? "rent in your first payment, for a month your deposit covers" : "a month your deposit covers"))
             .ToList();
 
         var forfeit = await _paymentService.GetForfeitableAdvanceAsync(

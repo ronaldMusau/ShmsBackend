@@ -1534,8 +1534,8 @@ public class PaymentService : IPaymentService
             && !p.IsDeleted);
 
         // A sitting tenant's deposit covers the last N months up to the moving-out month (2 Jan 2027), so rent paid
-        // for those months is money paid ahead too, like months after the moving-out month. The rent part of the
-        // first payment is never counted: the initial row stays due, as the tenant's real first month.
+        // for those months is money paid ahead too, like months after the moving-out month. That includes the rent
+        // part of the first payment when its month is one of them; the deposit part of it never counts.
         var lastBilled = vacateYear * 12 + vacateMonth - Math.Max(0, depositMonthsCovered);
         var lastBilledYear = (lastBilled - 1) / 12;
         var lastBilledMonth = (lastBilled - 1) % 12 + 1;
@@ -1545,9 +1545,15 @@ public class PaymentService : IPaymentService
                 && (p.Year > lastBilledYear || (p.Year == lastBilledYear && p.Month > lastBilledMonth)))
             .SumAsync(p => p.AmountPaid);
 
-        var throughVacate = cycleRows
+        var initialInCovered = await cycleRows
             .Where(p => p.IsInitialPayment
-                || p.Year < lastBilledYear || (p.Year == lastBilledYear && p.Month <= lastBilledMonth));
+                && (p.Year > lastBilledYear || (p.Year == lastBilledYear && p.Month > lastBilledMonth)))
+            .Select(p => new { p.AmountPaid, p.DepositAmount })
+            .ToListAsync();
+        paidAfterVacate += initialInCovered.Sum(p => Math.Max(0m, p.AmountPaid - (p.DepositAmount ?? 0m)));
+
+        var throughVacate = cycleRows
+            .Where(p => p.Year < lastBilledYear || (p.Year == lastBilledYear && p.Month <= lastBilledMonth));
         var paidThroughVacate = await throughVacate.SumAsync(p => p.AmountPaid);
         var dueThroughVacate = await throughVacate
             .Where(p => p.PaymentStatus != PaymentTransactionStatus.Cancelled
