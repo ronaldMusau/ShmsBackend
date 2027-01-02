@@ -788,6 +788,13 @@ public class PaymentController : ControllerBase
         {
             var vacateOwed = await _paymentService.GetOwedThroughMonthAsync(
                 currentTenant!.Id, activeVacate.HouseId, activeVacate.TenancyCycle, activeVacate.VacateMonth, activeVacate.VacateYear);
+            // Same as InitiatePayment: a tenant already settling their move-out can only be charged what is overdue,
+            // so pay on behalf never shows more than the server will take (2 Jan 2027).
+            if (currentTenant.TenantStatus == ShmsBackend.Data.Models.Enums.TenantStatus.SettlingVacate)
+            {
+                vacateOwed.Remaining = 0m;
+                vacateOwed.Total = vacateOwed.Overdue;
+            }
             return Ok(new
             {
                 success = true,
