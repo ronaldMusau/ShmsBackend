@@ -204,6 +204,8 @@ builder.Services.AddScoped<ShmsBackend.Api.Services.Payment.ReconciliationHealer
 builder.Services.AddScoped<ShmsBackend.Api.Services.Payment.ConfirmedPaymentRecorder>();
 builder.Services.AddHostedService<ShmsBackend.Api.Services.Payment.ReconciliationWatcherService>();
 builder.Services.AddHostedService<ShmsBackend.Api.Services.Payment.PromptAutoCheckService>();
+builder.Services.AddSingleton<ShmsBackend.Api.Services.Payment.MoveOutReminderSchedulerService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ShmsBackend.Api.Services.Payment.MoveOutReminderSchedulerService>());
 builder.Services.AddSingleton<ComplaintReminderSchedulerService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<ComplaintReminderSchedulerService>());
 builder.Services.AddSingleton<SessionSchedulerService>();

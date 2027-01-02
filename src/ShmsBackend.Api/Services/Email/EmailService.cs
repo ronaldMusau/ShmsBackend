@@ -2248,6 +2248,31 @@ public class EmailService : IEmailService
         return WrapInLayout($"Vacate Inspection Assigned — {houseNumber}", inner);
     }
 
+    public async Task SendMoveOutReminderEmailAsync(string toEmail, string firstName, string tenantName, string houseNumber, string flatName, string monthLabel, bool monthEnd, string? userId = null, bool isPortalUser = false)
+    {
+        if (!await ShouldSendEmailAsync(userId, isPortalUser, "Properties")) return;
+        var palette = await ResolveEmailPaletteAsync(userId, isPortalUser);
+        SetPalette(palette);
+        SetCompanyContext(await GetOrCreateCompanySettingsAsync());
+        _logger.LogInformation("Sending move-out reminder email: {Email}", ShmsBackend.Api.Common.LogMask.Email(toEmail));
+        var subject = monthEnd ? $"Move-out inspection still to do — {houseNumber}" : $"Moving out this month — {houseNumber}";
+        var body = monthEnd
+            ? $"{System.Net.WebUtility.HtmlEncode(tenantName)} moves out at the end of {monthLabel}, in 14 days, and the moving-out inspection has not been submitted yet."
+            : $"{System.Net.WebUtility.HtmlEncode(tenantName)} moves out at the end of {monthLabel}. The moving-out inspection is now open.";
+        var inner = $@"
+{H2($"Hello {firstName},")}
+{Para(body)}
+{GoldBox($@"
+  <p style='color:{ColourTextMuted};font-size:12px;letter-spacing:1px;text-transform:uppercase;margin:0 0 8px 0;'>HOUSE</p>
+  <span style='font-family:""Courier New"",monospace;font-size:22px;font-weight:700;color:{ColourGold};letter-spacing:4px;'>{houseNumber}</span>
+  <p style='color:{ColourTextMuted};font-size:13px;margin:8px 0 0 0;'>{System.Net.WebUtility.HtmlEncode(flatName)}</p>
+")}
+{Para("See Upcoming Move-outs in Romah Estates for every tenant moving out.")}
+{Divider()}
+{SmallNote("This is an automated alert from the Romah Estates Smart Housing Management System.")}";
+        await SendEmail(toEmail, subject, WrapInLayout(subject, inner));
+    }
+
     public async Task SendVacateCancelledAgentEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false)
     {
         if (!await ShouldSendEmailAsync(userId, isPortalUser, "Properties")) return;

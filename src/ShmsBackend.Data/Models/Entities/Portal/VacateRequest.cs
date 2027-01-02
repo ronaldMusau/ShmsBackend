@@ -48,6 +48,10 @@ public class VacateRequest : ISoftDelete
     public Guid? ReviewedByAdminId { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public DateTime? LastReminderSentAt { get; set; }
+    // Moving-out month reminders (step 3, 2 Jan 2027), each sent once: on the 1st of the moving-out month, and
+    // 14 days before it ends while the inspection isn't submitted. To the agent, Admin and Secretary.
+    public DateTime? MonthStartReminderAt { get; set; }
+    public DateTime? MonthEndReminderAt { get; set; }
     public string? Reason { get; set; }
     public string InitiationType { get; set; } = "Voluntary"; // "Voluntary" or "Delinquency"
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

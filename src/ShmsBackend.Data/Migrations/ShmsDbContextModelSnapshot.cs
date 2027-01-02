@@ -3232,6 +3232,12 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<DateTime?>("LastReminderSentAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<DateTime?>("MonthEndReminderAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("MonthStartReminderAt")
+                        .HasColumnType("datetime2");
+
                     b.Property<bool>("NeedsResubmission")
                         .HasColumnType("bit");
 

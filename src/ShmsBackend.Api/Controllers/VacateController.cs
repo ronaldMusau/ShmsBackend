@@ -94,7 +94,8 @@ public class VacateController : ControllerBase
         return callerRole is "SuperAdmin" or "Admin" or "Secretary" or "Manager";
     }
 
-    private async Task<object> NoticeInfoAsync(VacateRequest v)
+    // forLandlord: landlords see no money on a moving-out notice, from the request to the end (Ronald, 2 Jan 2027).
+    private async Task<object> NoticeInfoAsync(VacateRequest v, bool forLandlord = false)
     {
         var blocked = await ChangeBlockedReasonAsync(v);
         return new
@@ -105,14 +106,14 @@ public class VacateController : ControllerBase
             noticeApprovedAt = v.NoticeApprovedAt,
             noticePending = v.Status == "NoticePending",
             depositMonthsCovered = v.SitDeposit ? Math.Max(1, v.DepositMonthsCovered) : 0,
-            forfeitAcceptedAmount = v.ForfeitAcceptedAmount,
+            forfeitAcceptedAmount = forLandlord ? null : v.ForfeitAcceptedAmount,
             proposedVacateMonth = v.ProposedVacateMonth,
             proposedVacateYear = v.ProposedVacateYear,
             proposedLabel = v.ProposedVacateMonth.HasValue && v.ProposedVacateYear.HasValue
                 ? VacateNoticeService.MonthLabel(v.ProposedVacateYear.Value, v.ProposedVacateMonth.Value) : null,
             proposedChangeAt = v.ProposedChangeAt,
-            proposedChangeReason = v.ProposedChangeReason,
-            proposedForfeitAmount = v.ProposedForfeitAcceptedAmount,
+            proposedChangeReason = forLandlord ? null : v.ProposedChangeReason,
+            proposedForfeitAmount = forLandlord ? null : v.ProposedForfeitAcceptedAmount,
             canCancel = blocked == null,
             canChangeMonth = blocked == null && v.NoticeApprovedAt != null && v.ProposedVacateMonth == null,
             changeBlockedReason = blocked
@@ -1535,8 +1536,7 @@ public class VacateController : ControllerBase
             vacateMonth = v.VacateMonth,
             vacateYear = v.VacateYear,
             inspectionSubmittedAt = v.InspectionSubmittedAt,
-            settledAt = v.SettledAt,
-            finalRemarks = v.FinalRemarks,
+            // Final remarks are left out for landlords: staff write the settlement figures there (2 Jan 2027).
             finalRemarksAt = v.FinalRemarksAt,
             houseNumber = houses.GetValueOrDefault(v.HouseId, "-"),
             flatName = flats.GetValueOrDefault(v.FlatId, "-"),
@@ -1573,7 +1573,7 @@ public class VacateController : ControllerBase
             ? await _context.Agents.FirstOrDefaultAsync(a => a.Id == vacateRequest.AssignedAgentId.Value)
             : null;
 
-        var noticeInfo = await NoticeInfoAsync(vacateRequest);
+        var noticeInfo = await NoticeInfoAsync(vacateRequest, forLandlord: true);
         return Ok(new
         {
             success = true,
@@ -1588,7 +1588,7 @@ public class VacateController : ControllerBase
                 inspectionAssignedAt = vacateRequest.InspectionAssignedAt,
                 inspectionSubmittedAt = vacateRequest.InspectionSubmittedAt,
                 settledAt = vacateRequest.SettledAt,
-                finalRemarks = vacateRequest.FinalRemarks,
+                // No final remarks for landlords: staff write the settlement figures there (2 Jan 2027).
                 finalRemarksAt = vacateRequest.FinalRemarksAt,
                 houseNumber = house?.HouseNumber ?? "-",
                 flatName = flat?.FlatName ?? "-",
@@ -2791,6 +2791,93 @@ public class VacateController : ControllerBase
     // GET /api/vacate/leaving-balances
     // Tenants whose move-out month has passed (SettlingVacate): login is closed and the house is released, so
     // management/agents settle what they still owe on their behalf (see LeavingBalanceService).
+    // GET /api/vacate/upcoming-moveouts — Upcoming Move-outs (step 3, 2 Jan 2027): every approved moving-out notice
+    // whose tenant is still in the house, plus any whose month has passed with no inspection submitted.
+    // Staff see all; an agent sees their own flats. Landlords don't use this list.
+    [HttpGet("upcoming-moveouts")]
+    [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager,Accountant,Agent")]
+    public async Task<IActionResult> GetUpcomingMoveOuts()
+    {
+        var isAgent = User.IsInRole("Agent");
+        var callerId = GetCallerId();
+        var agentFlatIds = isAgent
+            ? await _context.AgentFlats.Where(af => af.AgentId == callerId).Select(af => af.FlatId).ToListAsync()
+            : new List<Guid>();
+
+        var notices = await _context.VacateRequests
+            .Where(v => !v.IsDeleted && v.NoticeApprovedAt != null && v.ClosedAt == null
+                && v.Status != "Cancelled" && v.Status != "Closed" && v.Status != "NoticeRejected"
+                && (!isAgent || v.AssignedAgentId == callerId || agentFlatIds.Contains(v.FlatId)))
+            .ToListAsync();
+
+        var now = ShmsBackend.Api.Utilities.Eat.Now;
+        var nowIndex = now.Year * 12 + now.Month;
+        var tenantIds = notices.Select(v => v.TenantId).Distinct().ToList();
+        var tenants = await _context.Tenants.Where(t => tenantIds.Contains(t.Id))
+            .ToDictionaryAsync(t => t.Id, t => new { Name = $"{t.FirstName} {t.LastName}", t.TenantStatus });
+        var houseIds = notices.Select(v => v.HouseId).Distinct().ToList();
+        var houses = await _context.Houses.Where(h => houseIds.Contains(h.Id)).ToDictionaryAsync(h => h.Id, h => h.HouseNumber);
+        var flatIds = notices.Select(v => v.FlatId).Distinct().ToList();
+        var flats = await _context.Flats.Where(f => flatIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, f => f.FlatName);
+        var agentIds = notices.Where(v => v.AssignedAgentId.HasValue).Select(v => v.AssignedAgentId!.Value).Distinct().ToList();
+        var agents = await _context.Agents.Where(a => agentIds.Contains(a.Id))
+            .ToDictionaryAsync(a => a.Id, a => $"{a.FirstName} {a.LastName}");
+
+        var rows = new List<object>();
+        foreach (var v in notices.OrderBy(v => v.VacateYear).ThenBy(v => v.VacateMonth))
+        {
+            var monthIndex = v.VacateYear * 12 + v.VacateMonth;
+            var stillHere = tenants.TryGetValue(v.TenantId, out var t) && t.TenantStatus != TenantStatus.SettlingVacate;
+            // The inspection is done once submitted, or once the notice has moved past Open (older notices may
+            // have gone through inspection and approval without the submitted date).
+            var inspectionDone = v.InspectionSubmittedAt != null || v.Status is not ("Open" or "NoticePending");
+            var inspectionOverdue = monthIndex < nowIndex && !inspectionDone;
+            if (!stillHere && !inspectionOverdue) continue;   // gone, with money still open: Move-out Balances
+
+            var owed = stillHere
+                ? (await _vacateOwedCalculator.GetOwedThroughMonthAsync(v.TenantId, v.HouseId, v.TenancyCycle, v.VacateMonth, v.VacateYear)).Total
+                : 0m;
+            var inspection = inspectionDone ? "Submitted"
+                : monthIndex > nowIndex ? "NotYet"
+                : monthIndex == nowIndex ? "Open" : "Overdue";
+            rows.Add(new
+            {
+                id = v.Id,
+                tenantName = t?.Name ?? "-",
+                houseNumber = houses.GetValueOrDefault(v.HouseId, "-"),
+                flatName = flats.GetValueOrDefault(v.FlatId, "-"),
+                vacateMonth = v.VacateMonth,
+                vacateYear = v.VacateYear,
+                monthLabel = VacateNoticeService.MonthLabel(v.VacateYear, v.VacateMonth),
+                when = monthIndex < nowIndex ? "Past" : monthIndex == nowIndex ? "ThisMonth" : monthIndex == nowIndex + 1 ? "NextMonth" : "Later",
+                agentName = v.AssignedAgentId.HasValue ? agents.GetValueOrDefault(v.AssignedAgentId.Value) : null,
+                sitDeposit = v.SitDeposit,
+                depositMonthsCovered = v.SitDeposit ? Math.Max(1, v.DepositMonthsCovered) : 0,
+                stillToPay = owed,
+                inspection,
+                status = v.Status,
+                forced = v.InitiationType == "Delinquency",
+                incomingPaid = await _notice.PaidSuccessorExistsAsync(v),
+                changePending = v.ProposedVacateMonth != null
+            });
+        }
+        return Ok(new { success = true, data = rows });
+    }
+
+    // POST /api/vacate/run-move-out-reminders — sends the moving-out month reminders due today now (they also run
+    // daily at 08:00 Nairobi). asOf (yyyy-MM-dd) pretends it is that day, on the development machine only, for tests.
+    [HttpPost("run-move-out-reminders")]
+    [Authorize(Roles = "SuperAdmin,Admin")]
+    public async Task<IActionResult> RunMoveOutReminders([FromQuery] DateTime? asOf)
+    {
+        var env = HttpContext.RequestServices.GetRequiredService<IWebHostEnvironment>();
+        if (asOf != null && !env.IsDevelopment())
+            return BadRequest(new { success = false, message = "asOf can only be used on the development machine." });
+        var job = HttpContext.RequestServices.GetRequiredService<MoveOutReminderSchedulerService>();
+        var (start, end) = await job.RunAsync(asOf);
+        return Ok(new { success = true, start, end });
+    }
+
     [HttpGet("leaving-balances")]
     [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager,Accountant,Agent")]
     public async Task<IActionResult> GetLeavingBalances([FromQuery] LeavingBalanceFilters filters)

@@ -78,6 +78,9 @@ public interface IEmailService
     Task SendComplaintOverdueAgentGroupedEmailAsync(string toEmail, string firstName, List<(string TicketNumber, string TenantName, string HouseNumber, int DaysOpen)> items, string? userId = null, bool isPortalUser = false);
     Task SendComplaintOverdueLandlordGroupedEmailAsync(string toEmail, string firstName, List<(string TicketNumber, string TenantName, string HouseNumber, int DaysOpen)> items, string? userId = null, bool isPortalUser = false);
     Task SendVacateAssignedAgentEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false);
+    /// <summary>Moving-out month reminder (2 Jan 2027): <paramref name="monthEnd"/> false = the month has started,
+    /// true = the month ends in 14 days and the inspection isn't submitted yet.</summary>
+    Task SendMoveOutReminderEmailAsync(string toEmail, string firstName, string tenantName, string houseNumber, string flatName, string monthLabel, bool monthEnd, string? userId = null, bool isPortalUser = false);
     Task SendVacateCancelledAgentEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false);
     Task SendVacateArrearsBlockEmailAsync(string toEmail, string firstName, decimal arrearsAmount, string? userId = null, bool isPortalUser = false);
     Task SendVacateSettlementReversedEmailAsync(string toEmail, string firstName, string houseNumber, string? userId = null, bool isPortalUser = false);
