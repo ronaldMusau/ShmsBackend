@@ -2938,6 +2938,13 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<string>("Notes")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<string>("Stage")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasDefaultValue("Inspection");
+
                     b.Property<int>("StepOrder")
                         .HasColumnType("int");
 
@@ -3164,6 +3171,9 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<Guid?>("AssignedAgentId")
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<int?>("ChangeApprovalStepOrder")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("ClosedAt")
                         .HasColumnType("datetime2");
 
@@ -3179,6 +3189,9 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("DepositMonthsCovered")
+                        .HasColumnType("int");
+
                     b.Property<string>("FinalRemarks")
                         .HasColumnType("nvarchar(max)");
 
@@ -3190,6 +3203,12 @@ namespace ShmsBackend.Data.Migrations
 
                     b.Property<Guid>("FlatId")
                         .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal?>("ForfeitAcceptedAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("ForfeitAcceptedAt")
+                        .HasColumnType("datetime2");
 
                     b.Property<Guid>("HouseId")
                         .HasColumnType("uniqueidentifier");
@@ -3215,6 +3234,32 @@ namespace ShmsBackend.Data.Migrations
 
                     b.Property<bool>("NeedsResubmission")
                         .HasColumnType("bit");
+
+                    b.Property<DateTime?>("NoticeApprovedAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ProposedChangeAt")
+                        .HasColumnType("datetime2");
+
+                    b.Property<Guid?>("ProposedChangeById")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ProposedChangeByRole")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<string>("ProposedChangeReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<decimal?>("ProposedForfeitAcceptedAmount")
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("ProposedVacateMonth")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("ProposedVacateYear")
+                        .HasColumnType("int");
 
                     b.Property<string>("Reason")
                         .HasColumnType("nvarchar(max)");

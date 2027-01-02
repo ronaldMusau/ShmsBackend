@@ -61,4 +61,10 @@ public class RentMonthPlanTests
     public void Year_boundaries_are_handled()
         => RentMonthPlan.MonthsToCreate(new YM(2027, 2), null, new YM(2026, 11), new[] { new YM(2026, 11), new YM(2027, 1) }, null, false)
             .Should().Equal(new YM(2026, 12), new YM(2027, 2));
+
+    [Fact]
+    public void Two_deposit_months_skip_the_last_two_months()
+        // Vacating Dec 2026 with 2 deposit months: Nov and Dec are the deposit's, only Oct is billed.
+        => RentMonthPlan.MonthsToCreate(Dec26, new YM(2026, 9), new YM(2026, 9), new[] { new YM(2026, 9) }, new YM(2026, 12), 2)
+            .Should().Equal(new YM(2026, 10));
 }

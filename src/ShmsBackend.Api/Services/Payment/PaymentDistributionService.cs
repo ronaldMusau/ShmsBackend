@@ -110,10 +110,17 @@ public class PaymentDistributionService : IPaymentDistributionService
         // With an approved vacate, money only ever goes to months up to and including the vacate month: rows
         // after it are skipped and never created. Without one, nothing below changes.
         var activeVacate = await _vacateOwedCalculator.GetActiveApprovedVacateRequestAsync(tenantId);
+        // A sitting tenant's deposit pays their last N months (2 Jan 2027), so money stops at the month before them.
+        var (capYear, capMonth) = (0, 0);
         if (activeVacate != null)
+        {
+            var covered = activeVacate.SitDeposit ? Math.Max(1, activeVacate.DepositMonthsCovered) : 0;
+            var capIndex = activeVacate.VacateYear * 12 + activeVacate.VacateMonth - covered;
+            (capYear, capMonth) = ((capIndex - 1) / 12, (capIndex - 1) % 12 + 1);
             existingUnpaid = existingUnpaid
-                .Where(p => !IsAfterMonth(p.Year, p.Month, activeVacate.VacateYear, activeVacate.VacateMonth))
+                .Where(p => !IsAfterMonth(p.Year, p.Month, capYear, capMonth))
                 .ToList();
+        }
 
         var house = await _context.Houses
             .Include(h => h.Flat)
@@ -161,7 +168,7 @@ public class PaymentDistributionService : IPaymentDistributionService
             if (++totalIterations > 60) break;
             if (itemized.Count > 36) break;
             if (activeVacate != null
-                && IsAfterMonth(cursorYear, cursorMonth, activeVacate.VacateYear, activeVacate.VacateMonth))
+                && IsAfterMonth(cursorYear, cursorMonth, capYear, capMonth))
                 break;
 
             var existingMonthRow = await _context.Payments.FirstOrDefaultAsync(p =>
@@ -171,8 +178,10 @@ public class PaymentDistributionService : IPaymentDistributionService
 
             // The deposit sits for the vacate month, so (like GenerateMonthlyPaymentsAsync) never bill a new
             // row for it — an existing one with a balance is still paid down above.
+            // Kept for safety: the cap above already stops before the deposit's months.
             var isDepositCoveredVacateMonth = activeVacate != null && activeVacate.SitDeposit
-                && cursorMonth == activeVacate.VacateMonth && cursorYear == activeVacate.VacateYear;
+                && VacateMonthRules.IsDepositCovered(cursorYear, cursorMonth, activeVacate.VacateYear, activeVacate.VacateMonth,
+                    Math.Max(1, activeVacate.DepositMonthsCovered));
 
             if (existingMonthRow != null && existingMonthRow.Balance > 0)
             {

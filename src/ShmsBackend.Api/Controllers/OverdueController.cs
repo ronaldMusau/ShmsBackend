@@ -20,17 +20,20 @@ public class OverdueController : ControllerBase
     private readonly IEmailService _emailService;
     private readonly INotificationService _notificationService;
     private readonly ILogger<OverdueController> _logger;
+    private readonly ShmsBackend.Api.Services.Payment.VacateNoticeService _notice;
 
     public OverdueController(
         ShmsDbContext context,
         IEmailService emailService,
         INotificationService notificationService,
-        ILogger<OverdueController> logger)
+        ILogger<OverdueController> logger,
+        ShmsBackend.Api.Services.Payment.VacateNoticeService notice)
     {
         _context = context;
         _emailService = emailService;
         _notificationService = notificationService;
         _logger = logger;
+        _notice = notice;
     }
 
     private Guid GetCallerId()
@@ -327,9 +330,14 @@ public class OverdueController : ControllerBase
         if (tenant.House == null || tenant.House.Flat == null)
             return BadRequest(new { success = false, message = "Tenant is not assigned to a house." });
 
-        var now = DateTime.UtcNow;
+        // Next month by Nairobi time (the month boundary is midnight in Nairobi, not UTC).
+        var now = ShmsBackend.Api.Utilities.Eat.Now;
         var nextMonth = now.Month == 12 ? 1 : now.Month + 1;
         var nextYear = now.Month == 12 ? now.Year + 1 : now.Year;
+        // A sitting tenant's deposit covers their last months (2 Jan 2027). Management moves them out next month,
+        // so the deposit covers that one month. What happens to any further deposit months on a forced move-out is
+        // still to be decided with Ronald (raised 2 Jan 2027).
+        var depositMonths = Math.Min(1, await _notice.DepositMonthsForAsync(tenant, tenant.House.Flat));
 
         var agentAssignment = await _context.AgentFlats
             .Include(af => af.Agent)
@@ -344,10 +352,13 @@ public class OverdueController : ControllerBase
             HouseId = tenant.House.Id,
             FlatId = tenant.House.Flat.Id,
             LandlordId = tenant.House.Flat.LandlordId,
+            // Management's decision: the notice counts as approved straight away; the inspection follows as before.
             Status = "Open",
+            NoticeApprovedAt = DateTime.UtcNow,
             VacateMonth = nextMonth,
             VacateYear = nextYear,
-            SitDeposit = tenant.House.Flat.SitDeposit,
+            SitDeposit = depositMonths > 0,
+            DepositMonthsCovered = depositMonths,
             AssignedAgentId = agent?.Id,
             InspectionAssignedAt = agent != null ? DateTime.UtcNow : null,
             Reason = dto.Reason,
@@ -357,6 +368,7 @@ public class OverdueController : ControllerBase
         };
 
         _context.VacateRequests.Add(vacateRequest);
+        await _notice.ApplyDepositMonthsAsync(vacateRequest);
         await _context.SaveChangesAsync();
 
         var houseNumber = tenant.House.HouseNumber;

@@ -31,6 +31,7 @@ public class VacateController : ControllerBase
     private readonly VacateOwedCalculator _vacateOwedCalculator;
     private readonly VacateClosureService _vacateClosureService;
     private readonly LeavingBalanceService _leavingBalanceService;
+    private readonly VacateNoticeService _notice;
 
     public VacateController(
         ShmsDbContext context,
@@ -42,7 +43,8 @@ public class VacateController : ControllerBase
         ICacheHelper cacheHelper,
         VacateOwedCalculator vacateOwedCalculator,
         VacateClosureService vacateClosureService,
-        LeavingBalanceService leavingBalanceService)
+        LeavingBalanceService leavingBalanceService,
+        VacateNoticeService notice)
     {
         _context = context;
         _emailService = emailService;
@@ -54,6 +56,82 @@ public class VacateController : ControllerBase
         _vacateOwedCalculator = vacateOwedCalculator;
         _vacateClosureService = vacateClosureService;
         _leavingBalanceService = leavingBalanceService;
+        _notice = notice;
+    }
+
+    // ── Moving-out notice stage (rebuild, Ronald, 2 Jan 2027) ───────────────────────────────────────────────
+    // A notice is approved first (Status "NoticePending" while its approval steps run), then the inspection,
+    // damages and settlement follow as before from Status "Open". Once the notice is approved the moving-out month
+    // can be cancelled or moved (later or earlier, through the same approvers) until that month arrives or an
+    // incoming tenant has paid. Staff and the agent may do it for the tenant; the tenant is always told.
+
+    private static bool MonthHasArrived(VacateRequest v)
+    {
+        var now = ShmsBackend.Api.Utilities.Eat.Now;
+        return now.Year * 12 + now.Month >= v.VacateYear * 12 + v.VacateMonth;
+    }
+
+    // Why the notice can no longer be cancelled or moved, or null when it still can be.
+    private async Task<string?> ChangeBlockedReasonAsync(VacateRequest v)
+    {
+        if (v.Status is "Cancelled" or "Closed" or "NoticeRejected" || v.ClosedAt != null)
+            return "This moving-out notice is no longer open.";
+        if (v.InspectionSubmittedAt != null || v.Status is "AwaitingApproval" or "AwaitingFinalRemarks" or "Approved" or "Rejected" or "UnderAppeal"
+            || await _context.VacateSettlements.AnyAsync(s => s.VacateRequestId == v.Id))
+            return "The moving-out inspection has already been done, so the notice can no longer be changed.";
+        if (v.NoticeApprovedAt != null && MonthHasArrived(v))
+            return $"The moving-out month ({VacateNoticeService.MonthLabel(v.VacateYear, v.VacateMonth)}) has arrived, so the notice can no longer be changed.";
+        if (await _notice.PaidSuccessorExistsAsync(v))
+            return "A new tenant has already paid to move in after you, so the moving-out month can no longer be changed.";
+        return null;
+    }
+
+    private async Task<bool> CallerMayActForTenantAsync(VacateRequest v, string callerRole, Guid callerId)
+    {
+        if (callerRole == "Tenant") return v.TenantId == callerId;
+        if (callerRole == "Agent")
+            return v.AssignedAgentId == callerId || await _context.AgentFlats.AnyAsync(af => af.FlatId == v.FlatId && af.AgentId == callerId);
+        return callerRole is "SuperAdmin" or "Admin" or "Secretary" or "Manager";
+    }
+
+    private async Task<object> NoticeInfoAsync(VacateRequest v)
+    {
+        var blocked = await ChangeBlockedReasonAsync(v);
+        return new
+        {
+            noticeApprovedAt = v.NoticeApprovedAt,
+            noticePending = v.Status == "NoticePending",
+            depositMonthsCovered = v.SitDeposit ? Math.Max(1, v.DepositMonthsCovered) : 0,
+            forfeitAcceptedAmount = v.ForfeitAcceptedAmount,
+            proposedVacateMonth = v.ProposedVacateMonth,
+            proposedVacateYear = v.ProposedVacateYear,
+            proposedLabel = v.ProposedVacateMonth.HasValue && v.ProposedVacateYear.HasValue
+                ? VacateNoticeService.MonthLabel(v.ProposedVacateYear.Value, v.ProposedVacateMonth.Value) : null,
+            proposedChangeAt = v.ProposedChangeAt,
+            proposedChangeReason = v.ProposedChangeReason,
+            proposedForfeitAmount = v.ProposedForfeitAcceptedAmount,
+            canCancel = blocked == null,
+            canChangeMonth = blocked == null && v.NoticeApprovedAt != null && v.ProposedVacateMonth == null,
+            changeBlockedReason = blocked
+        };
+    }
+
+    private async Task NotifyTenantOfNoticeAsync(VacateRequest v, string message)
+    {
+        try { await _notificationService.SendForcedToUserAsync(v.TenantId.ToString(), message, "property", "Vacate", v.Id.ToString()); }
+        catch (Exception ex) { _logger.LogError(ex, "Failed to notify tenant {TenantId} about their moving-out notice", v.TenantId); }
+    }
+
+    private async Task NotifyFirstApproverAsync(ApprovalSequenceStep step, string what, VacateRequest v, string houseNumber)
+    {
+        try { await _notificationService.SendToUserAsync(step.ApproverId.ToString(), $"{what} for house {houseNumber} needs your approval (step {step.StepOrder}).", "property", "Vacate", v.Id.ToString()); }
+        catch (Exception ex) { _logger.LogError(ex, "Failed to notify approver of {What}", what); }
+        var approver = await ApproverLookup.GetContactAsync(_context, step.ApproverId);
+        if (approver != null)
+        {
+            try { await _emailService.SendApprovalStepEmailAsync(approver.Email, approver.FirstName, $"{what} — {houseNumber}", step.StepOrder, approver.Id.ToString(), approver.IsPortalUser); }
+            catch (Exception ex) { _logger.LogError(ex, "Failed to send approval-step email for {What}", what); }
+        }
     }
 
     private Guid GetCallerId()
@@ -64,11 +142,15 @@ public class VacateController : ControllerBase
 
     // GET /api/vacate/eligibility/{tenantId}
     [HttpGet("eligibility/{tenantId:guid}")]
-    [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager,Tenant")]
+    [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager,Agent,Tenant")]
     public async Task<IActionResult> GetEligibility(Guid tenantId)
     {
         var callerRole = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
         if (callerRole == "Tenant" && GetCallerId() != tenantId)
+            return Forbid();
+        var callerIdForAgent = GetCallerId();
+        if (callerRole == "Agent" && !await _context.Tenants.AnyAsync(t => t.Id == tenantId && t.House != null
+                && _context.AgentFlats.Any(af => af.FlatId == t.House.FlatId && af.AgentId == callerIdForAgent)))
             return Forbid();
 
         var tenant = await _context.Tenants
@@ -96,15 +178,16 @@ public class VacateController : ControllerBase
                     || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid))
             .SumAsync(p => p.Balance);
 
-        // No vacate month chosen yet — anchor at the current month: "paid credit that's at risk if they vacate".
-        // CreateRequest re-checks against the chosen month, which can only give the same or a smaller figure.
-        var nowUtc = ShmsBackend.Api.Utilities.Eat.Now;
-        var advanceCredit = await _paymentService.GetForfeitableAdvanceAsync(
-            tenantId, tenant.House.Id, tenant.TenancyCycle, nowUtc.Month, nowUtc.Year);
-
-        var today = ShmsBackend.Api.Utilities.Eat.Now.Day;
+        var nairobiNow = ShmsBackend.Api.Utilities.Eat.Now;
         var deadlineDay = tenant.House.Flat.VacateNoticeDeadlineDay;
-        var windowOpen = today <= deadlineDay;
+        var windowOpen = nairobiNow.Day <= deadlineDay;
+        var depositMonths = await _notice.DepositMonthsForAsync(tenant, tenant.House.Flat);
+        var allowed = VacateMonthRules.AllowedMonths(nairobiNow, deadlineDay, depositMonths);
+
+        // Anchored at the earliest month the tenant may pick: the most that can be at risk. The breakdown for the
+        // month actually picked comes from GET preview, and CreateRequest checks it again.
+        var advanceCredit = await _paymentService.GetForfeitableAdvanceAsync(
+            tenantId, tenant.House.Id, tenant.TenancyCycle, allowed[0].Month, allowed[0].Year, depositMonths);
 
         // An approved notice keeps Status "Approved" after the tenancy is closed out; ClosedAt marks it as finished, so a
         // tenant who comes back for a new tenancy is not held by the old one (1 Jan 2027).
@@ -124,20 +207,38 @@ public class VacateController : ControllerBase
                 vacateNoticeDeadlineDay = deadlineDay,
                 // The months the tenant may choose, worked out here (Nairobi time) so the screens offer exactly
                 // what CreateRequest accepts, whatever the phone's own date says.
-                allowedMonths = AllowedVacateMonths(ShmsBackend.Api.Utilities.Eat.Now)
+                allowedMonths = allowed
                     .Select(m => new { month = m.Month, year = m.Year, label = m.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture) }),
-                sitDeposit = tenant.House.Flat.SitDeposit,
+                sitDeposit = depositMonths > 0,
+                depositMonthsCovered = depositMonths,
                 depositFee = tenant.House.DepositFee,
                 activeRequestId = activeRequest?.Id
             }
         });
     }
 
-    /// <summary>The months a tenant may move out by: this month (Nairobi) and the next five, as the 1st of each month.</summary>
-    internal static List<DateTime> AllowedVacateMonths(DateTime nairobiNow)
+    // GET /api/vacate/preview/{tenantId}?month=&year= — what a moving-out month means for this tenant, shown before
+    // the notice (or a change of month) is sent: the deposit's months, rent still to pay and what will be forfeited.
+    [HttpGet("preview/{tenantId:guid}")]
+    [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager,Agent,Tenant")]
+    public async Task<IActionResult> GetPreview(Guid tenantId, [FromQuery] int month, [FromQuery] int year)
     {
-        var first = new DateTime(nairobiNow.Year, nairobiNow.Month, 1);
-        return Enumerable.Range(0, 6).Select(first.AddMonths).ToList();
+        var callerRole = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        if (callerRole == "Tenant" && GetCallerId() != tenantId)
+            return Forbid();
+        var tenant = await _context.Tenants.Include(t => t.House).ThenInclude(h => h!.Flat)
+            .FirstOrDefaultAsync(t => t.Id == tenantId && !t.IsDeleted);
+        if (tenant?.House?.Flat == null)
+            return NotFound(new { success = false, message = "Tenant not found." });
+        var previewCaller = GetCallerId();
+        if (callerRole == "Agent" && !await _context.AgentFlats.AnyAsync(af => af.FlatId == tenant.House.FlatId && af.AgentId == previewCaller))
+            return Forbid();
+        if (month < 1 || month > 12 || year < 2000 || year > 2200)
+            return BadRequest(new { success = false, message = "Pick a moving-out month." });
+
+        var depositMonths = await _notice.DepositMonthsForAsync(tenant, tenant.House.Flat);
+        var breakdown = await _notice.BreakdownAsync(tenant, tenant.House, month, year, depositMonths);
+        return Ok(new { success = true, data = breakdown });
     }
 
     // POST /api/vacate/request
@@ -165,8 +266,8 @@ public class VacateController : ControllerBase
         if (callerRole == "Tenant" && TenantAccessHelper.IsReadOnlyUntilMoveIn(tenant))
             return BadRequest(new { success = false, message = "Your account is read-only until your move-in month arrives." });
 
-        if (callerRole == "Tenant" && ShmsBackend.Api.Utilities.Eat.Now.Day > tenant.House.Flat.VacateNoticeDeadlineDay)
-            return BadRequest(new { success = false, message = "Vacate notice window has closed for this month." });
+        if (callerRole == "Agent" && !await _context.AgentFlats.AnyAsync(af => af.FlatId == tenant.House.FlatId && af.AgentId == callerId))
+            return Forbid();
 
         // Vacate arrears = only rows whose due date has passed — a partially prepaid future month isn't owed yet.
         // STRICT overdue test — not the looser "payable now" duePayments query in PaymentController/
@@ -204,25 +305,28 @@ public class VacateController : ControllerBase
         catch { return BadRequest(new { success = false, message = "Invalid vacate month or year." }); }
 
         var now = ShmsBackend.Api.Utilities.Eat.Now;
-        var allowed = AllowedVacateMonths(now);
+        var depositMonths = await _notice.DepositMonthsForAsync(tenant, tenant.House.Flat);
+        var allowed = VacateMonthRules.AllowedMonths(now, tenant.House.Flat.VacateNoticeDeadlineDay, depositMonths);
         if (!allowed.Contains(requestDate))
-            return BadRequest(new { success = false, message = "Vacate month must be between now and 5 months from today." });
+            return BadRequest(new
+            {
+                success = false,
+                message = depositMonths > 0
+                    ? $"Pick a month from {allowed[0]:MMMM yyyy} to {allowed[^1]:MMMM yyyy}. Your deposit covers your last {depositMonths} month{(depositMonths == 1 ? "" : "s")}."
+                    : $"Pick a month from {allowed[0]:MMMM yyyy} to {allowed[^1]:MMMM yyyy}."
+            });
 
-        // Checked after the month is validated, since the figure is anchored to the chosen vacate month: only
-        // money paid for months after it is at risk. Never larger than what GetEligibility showed (anchored at now).
-        if (callerRole == "Tenant")
-        {
-            var advanceCredit = await _paymentService.GetForfeitableAdvanceAsync(
-                dto.TenantId, tenant.House.Id, tenant.TenancyCycle, dto.VacateMonth, dto.VacateYear);
-            if (advanceCredit > 0)
-                return BadRequest(new
-                {
-                    success = false,
-                    errorType = "AdvanceCreditBlock",
-                    advanceCreditAmount = advanceCredit,
-                    message = $"You have KES {advanceCredit:N2} paid for months after your chosen vacate month — please contact management to arrange vacating; advance payments are not refunded."
-                });
-        }
+        // Money paid ahead is not a block any more (2 Jan 2027): whoever gives the notice sees what will be forfeited
+        // and confirms it. Nothing is taken until the moving-out month, after the arrears and damages are settled.
+        var breakdown = await _notice.BreakdownAsync(tenant, tenant.House, dto.VacateMonth, dto.VacateYear, depositMonths);
+        if (breakdown.ForfeitAmount > 0 && !dto.AcceptForfeit)
+            return BadRequest(new
+            {
+                success = false,
+                errorType = "ForfeitConfirmNeeded",
+                breakdown,
+                message = $"KES {breakdown.ForfeitAmount:N0} paid ahead will be forfeited if you move out in {breakdown.VacateLabel}. Confirm to go on."
+            });
 
         var existingRequest = await _context.VacateRequests.AnyAsync(r =>
             r.TenantId == dto.TenantId && r.Status != "Closed" && r.Status != "Cancelled" && r.ClosedAt == null && !r.IsDeleted);
@@ -241,6 +345,13 @@ public class VacateController : ControllerBase
                 message = "No agent is currently assigned to this flat. Please raise a complaint or contact management before proceeding with vacating."
             });
 
+        var firstStep = await _context.ApprovalSequenceSteps
+            .Where(s => s.Module == "Vacate")
+            .OrderBy(s => s.StepOrder)
+            .FirstOrDefaultAsync();
+        if (firstStep == null)
+            return BadRequest(new { success = false, message = "No approval sequence has been configured for Vacate. Please contact management." });
+
         var vacateRequest = new VacateRequest
         {
             Id = Guid.NewGuid(),
@@ -249,12 +360,16 @@ public class VacateController : ControllerBase
             HouseId = tenant.House.Id,
             FlatId = tenant.House.Flat.Id,
             LandlordId = tenant.House.Flat.LandlordId,
-            Status = "Open",
+            // The notice is approved first; the inspection starts only after that.
+            Status = "NoticePending",
+            CurrentApprovalStepOrder = firstStep.StepOrder,
             VacateMonth = dto.VacateMonth,
             VacateYear = dto.VacateYear,
-            SitDeposit = tenant.House.Flat.SitDeposit,
+            SitDeposit = depositMonths > 0,
+            DepositMonthsCovered = depositMonths,
+            ForfeitAcceptedAmount = breakdown.ForfeitAmount > 0 ? breakdown.ForfeitAmount : null,
+            ForfeitAcceptedAt = breakdown.ForfeitAmount > 0 ? DateTime.UtcNow : null,
             AssignedAgentId = agentAssignment.AgentId,
-            InspectionAssignedAt = DateTime.UtcNow,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow
         };
@@ -262,14 +377,11 @@ public class VacateController : ControllerBase
         _context.VacateRequests.Add(vacateRequest);
         await _context.SaveChangesAsync();
 
-        var agent = agentAssignment.Agent;
         var houseNumber = tenant.House.HouseNumber;
-
-        try { await _emailService.SendVacateAssignedAgentEmailAsync(agent.Email, agent.FirstName, houseNumber, agent.Id.ToString(), true); }
-        catch (Exception ex) { _logger.LogError(ex, "Failed to send vacate inspection email to agent {AgentId}", agent.Id); }
-
-        try { await _notificationService.SendToUserAsync(agent.Id.ToString(), $"You have a new vacate inspection assigned for house {houseNumber}.", "property", "Vacate", vacateRequest.Id.ToString()); }
-        catch (Exception ex) { _logger.LogError(ex, "Failed to notify agent of vacate inspection assignment"); }
+        await NotifyFirstApproverAsync(firstStep, "A moving-out notice", vacateRequest, houseNumber);
+        if (callerRole != "Tenant")
+            await NotifyTenantOfNoticeAsync(vacateRequest,
+                $"A moving-out notice for {breakdown.VacateLabel} has been given for your house {houseNumber} and is waiting for approval.");
 
         try
         {
@@ -312,27 +424,14 @@ public class VacateController : ControllerBase
         if (vacateRequest == null)
             return NotFound(new { success = false, message = "Vacate request not found." });
 
-        if (callerRole == "Tenant" && callerId != vacateRequest.TenantId)
+        if (!await CallerMayActForTenantAsync(vacateRequest, callerRole, callerId))
             return Forbid();
 
-        // An approved vacate is final for every role — whatever its ClosedAt, successor or settlement state.
-        // A settlement row (voided or not) is only ever created on approval, so it proves the request was
-        // approved at some point even if an appeal has since moved it off "Approved".
-        if (vacateRequest.Status == "Approved"
-            || await _context.VacateSettlements.AnyAsync(s => s.VacateRequestId == id))
-            return BadRequest(new { success = false, message = "This vacate request has been approved. An approved vacate is final and can't be cancelled or reversed." });
-
-        if (vacateRequest.Status == "Closed" || vacateRequest.Status == "Cancelled")
-            return BadRequest(new { success = false, message = "This vacate request cannot be cancelled." });
-
-        var paidSuccessor = await _context.Tenants.AnyAsync(t =>
-            t.HouseId == vacateRequest.HouseId
-            && t.Id != vacateRequest.TenantId
-            && !t.IsDeleted
-            && t.TenantStatus != TenantStatus.SettlingVacate
-            && t.HasCompletedInitialPayment);
-        if (paidSuccessor)
-            return BadRequest(new { success = false, message = "A new tenant has already been confirmed for this house. This vacate request can no longer be cancelled." });
+        // 2 Jan 2027: a notice can be cancelled, with nothing lost, until the moving-out month arrives, the
+        // inspection is done, or an incoming tenant has paid. After that the tenant leaves in that month.
+        var blocked = await ChangeBlockedReasonAsync(vacateRequest);
+        if (blocked != null)
+            return BadRequest(new { success = false, message = blocked });
 
         var tenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == vacateRequest.TenantId);
         var house = await _context.Houses
@@ -444,9 +543,21 @@ public class VacateController : ControllerBase
             }
         }
 
+        // Nothing is lost: rent rows the deposit was covering owe their rent again, and an incoming tenant who
+        // registered but hasn't paid is taken off the house.
+        await _notice.RestoreDepositMonthsAsync(vacateRequest);
+        await _notice.RemoveUnpaidSuccessorsAsync(vacateRequest);
+        vacateRequest.ProposedVacateMonth = null;
+        vacateRequest.ProposedVacateYear = null;
+        vacateRequest.ChangeApprovalStepOrder = null;
+        vacateRequest.CurrentApprovalStepOrder = null;
         vacateRequest.Status = "Cancelled";
         vacateRequest.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
+
+        if (callerRole != "Tenant")
+            await NotifyTenantOfNoticeAsync(vacateRequest,
+                $"Your moving-out notice for {VacateNoticeService.MonthLabel(vacateRequest.VacateYear, vacateRequest.VacateMonth)} (house {houseNumber}) has been cancelled. You stay in the house as before.");
 
         if (vacateRequest.AssignedAgentId.HasValue)
         {
@@ -523,6 +634,9 @@ public class VacateController : ControllerBase
             v.VacateYear,
             v.InspectionAssignedAt,
             v.InspectionSubmittedAt,
+            v.NoticeApprovedAt,
+            v.ProposedVacateMonth,
+            v.ProposedVacateYear,
             tenantName = tenants.GetValueOrDefault(v.TenantId, ""),
             houseNumber = houses.GetValueOrDefault(v.HouseId, ""),
             flatName = flats.GetValueOrDefault(v.FlatId, "")
@@ -554,11 +668,13 @@ public class VacateController : ControllerBase
             .Include(h => h.Flat)
             .FirstOrDefaultAsync(h => h.Id == vacateRequest.HouseId);
 
+        var noticeInfo = await NoticeInfoAsync(vacateRequest);
         return Ok(new
         {
             success = true,
             data = new
             {
+                notice = noticeInfo,
                 vacateRequest.Id,
                 vacateRequest.Status,
                 vacateRequest.VacateMonth,
@@ -898,6 +1014,9 @@ public class VacateController : ControllerBase
             v.VacateMonth,
             v.VacateYear,
             v.SitDeposit,
+            v.NoticeApprovedAt,
+            v.ProposedVacateMonth,
+            v.ProposedVacateYear,
             HouseNumber = houses.GetValueOrDefault(v.HouseId, "-"),
             FlatName = flats.GetValueOrDefault(v.FlatId, "-"),
             TenantName = tenants.GetValueOrDefault(v.TenantId, "-"),
@@ -937,9 +1056,13 @@ public class VacateController : ControllerBase
             .Select(s => s.StepOrder)
             .ToListAsync();
 
+        // Three kinds of decision share the Vacate approvers (2 Jan 2027): a new notice, a change of month, and the
+        // damages after the inspection.
         var requests = await _context.VacateRequests
-            .Where(v => !v.IsDeleted && v.CurrentApprovalStepOrder != null && myStepOrders.Contains(v.CurrentApprovalStepOrder.Value))
-            .OrderBy(v => v.InspectionSubmittedAt)
+            .Where(v => !v.IsDeleted
+                && ((v.CurrentApprovalStepOrder != null && myStepOrders.Contains(v.CurrentApprovalStepOrder.Value))
+                    || (v.ChangeApprovalStepOrder != null && myStepOrders.Contains(v.ChangeApprovalStepOrder.Value))))
+            .OrderBy(v => v.InspectionSubmittedAt ?? v.ProposedChangeAt ?? v.CreatedAt)
             .ToListAsync();
 
         var houseIds = requests.Select(v => v.HouseId).Distinct().ToList();
@@ -966,7 +1089,16 @@ public class VacateController : ControllerBase
             v.VacateMonth,
             v.VacateYear,
             v.CurrentApprovalStepOrder,
-            v.InspectionSubmittedAt
+            v.InspectionSubmittedAt,
+            // "MonthChange" when this approver's step is on a change of month, "Notice" for a new notice, else "Inspection".
+            Stage = v.ChangeApprovalStepOrder != null && myStepOrders.Contains(v.ChangeApprovalStepOrder.Value) ? "MonthChange"
+                : v.Status == "NoticePending" ? "Notice" : "Inspection",
+            StepOrder = v.ChangeApprovalStepOrder != null && myStepOrders.Contains(v.ChangeApprovalStepOrder.Value)
+                ? v.ChangeApprovalStepOrder : v.CurrentApprovalStepOrder,
+            v.ProposedVacateMonth,
+            v.ProposedVacateYear,
+            v.ProposedChangeReason,
+            v.CreatedAt
         }).ToList();
 
         return Ok(new { success = true, data });
@@ -1016,6 +1148,7 @@ public class VacateController : ControllerBase
                 tenantName = v != null ? tenants.GetValueOrDefault(v.TenantId, "-") : "-",
                 a.AttemptNumber,
                 a.StepOrder,
+                stage = a.Stage,
                 decision = a.Decision,
                 notes = a.Notes,
                 actionedAt = a.ActionedAt
@@ -1065,11 +1198,13 @@ public class VacateController : ControllerBase
             .FirstOrDefaultAsync(a => a.VacateRequestId == id);
         var inspectionLinesById = vacateRequest.InspectionLines.ToDictionary(l => l.Id);
 
+        var noticeInfo = await NoticeInfoAsync(vacateRequest);
         return Ok(new
         {
             success = true,
             data = new
             {
+                notice = noticeInfo,
                 vacateRequest.Id,
                 vacateRequest.Status,
                 vacateRequest.NeedsResubmission,
@@ -1195,11 +1330,13 @@ public class VacateController : ControllerBase
         var unreadForTenant = await _context.VacateMessages
             .CountAsync(m => m.VacateRequestId == id && m.SenderRole == "Management" && !m.IsReadByTenant);
 
+        var noticeInfo = await NoticeInfoAsync(vacateRequest);
         return Ok(new
         {
             success = true,
             data = new
             {
+                notice = noticeInfo,
                 id = vacateRequest.Id,
                 unreadForTenant,
                 status = vacateRequest.Status,
@@ -1424,11 +1561,13 @@ public class VacateController : ControllerBase
             ? await _context.Agents.FirstOrDefaultAsync(a => a.Id == vacateRequest.AssignedAgentId.Value)
             : null;
 
+        var noticeInfo = await NoticeInfoAsync(vacateRequest);
         return Ok(new
         {
             success = true,
             data = new
             {
+                notice = noticeInfo,
                 id = vacateRequest.Id,
                 status = vacateRequest.Status,
                 vacateMonth = vacateRequest.VacateMonth,
@@ -1488,6 +1627,9 @@ public class VacateController : ControllerBase
 
         if (currentStep.ApproverId != callerId)
             return Forbid();
+
+        if (vacateRequest.Status == "NoticePending")
+            return await ActOnNoticeAsync(vacateRequest, steps, currentStep, dto, callerId);
 
         if (dto.Approved && dto.LineAmounts != null)
         {
@@ -1583,6 +1725,261 @@ public class VacateController : ControllerBase
 
             return Ok(new { success = true, message = "Internal approval complete. Awaiting management final remarks before settlement is calculated." });
         }
+    }
+
+    // The notice-stage decision (2 Jan 2027). No money figures here: the approvers decide on the notice itself.
+    private async Task<IActionResult> ActOnNoticeAsync(VacateRequest vacateRequest, List<ApprovalSequenceStep> steps,
+        ApprovalSequenceStep currentStep, VacateApprovalActionDto dto, Guid callerId)
+    {
+        if (!dto.Approved && string.IsNullOrWhiteSpace(dto.Notes))
+            return BadRequest(new { success = false, message = "Rejection notes are required." });
+
+        var house = await _context.Houses.FirstOrDefaultAsync(h => h.Id == vacateRequest.HouseId);
+        var houseNumber = house?.HouseNumber ?? "";
+        var monthLabel = VacateNoticeService.MonthLabel(vacateRequest.VacateYear, vacateRequest.VacateMonth);
+
+        _context.VacateApprovalActions.Add(new VacateApprovalAction
+        {
+            Id = Guid.NewGuid(),
+            VacateRequestId = vacateRequest.Id,
+            AttemptNumber = vacateRequest.ApprovalAttemptNumber,
+            StepOrder = currentStep.StepOrder,
+            Stage = "Notice",
+            ApproverId = callerId,
+            Decision = dto.Approved ? "Approved" : "Rejected",
+            Notes = dto.Notes,
+            ActionedAt = DateTime.UtcNow
+        });
+
+        if (!dto.Approved)
+        {
+            // A refused notice is finished; the tenant may give a new one.
+            vacateRequest.CurrentApprovalStepOrder = null;
+            vacateRequest.Status = "NoticeRejected";
+            vacateRequest.ClosedAt = DateTime.UtcNow;
+            vacateRequest.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            await NotifyTenantOfNoticeAsync(vacateRequest,
+                $"Your moving-out notice for {monthLabel} (house {houseNumber}) was not approved. Reason: {dto.Notes}");
+            return Ok(new { success = true, message = "The notice was refused. The tenant has been told." });
+        }
+
+        var nextStep = steps.FirstOrDefault(s => s.StepOrder > currentStep.StepOrder);
+        if (nextStep != null)
+        {
+            vacateRequest.CurrentApprovalStepOrder = nextStep.StepOrder;
+            vacateRequest.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            await NotifyFirstApproverAsync(nextStep, "A moving-out notice", vacateRequest, houseNumber);
+            return Ok(new { success = true, message = "Approved. Advanced to the next approval step." });
+        }
+
+        // Money may have changed since the notice was given (a payment came in): the arrears rule still holds.
+        var tenant = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == vacateRequest.TenantId);
+        var today = ShmsBackend.Api.Utilities.Eat.Today;
+        var arrears = await _context.Payments
+            .Where(p => p.TenantId == vacateRequest.TenantId && p.TenancyCycle == vacateRequest.TenancyCycle && !p.IsDeleted
+                && p.DueDate < today
+                && (p.PaymentStatus == PaymentTransactionStatus.Overdue || p.PaymentStatus == PaymentTransactionStatus.Pending
+                    || p.PaymentStatus == PaymentTransactionStatus.PartiallyPaid))
+            .SumAsync(p => p.Balance);
+        if (arrears > 0)
+            return BadRequest(new { success = false, message = $"The tenant now owes KES {arrears:N0} in arrears. It must be cleared before the notice can be approved." });
+
+        vacateRequest.CurrentApprovalStepOrder = null;
+        vacateRequest.Status = "Open";
+        vacateRequest.NoticeApprovedAt = DateTime.UtcNow;
+        vacateRequest.InspectionAssignedAt = DateTime.UtcNow;
+        vacateRequest.UpdatedAt = DateTime.UtcNow;
+        await _notice.ApplyDepositMonthsAsync(vacateRequest);
+        await _context.SaveChangesAsync();
+
+        await NotifyTenantOfNoticeAsync(vacateRequest,
+            $"Your moving-out notice for {monthLabel} (house {houseNumber}) has been approved. You can still cancel it or change the month until {monthLabel} arrives.");
+
+        if (vacateRequest.AssignedAgentId.HasValue)
+        {
+            var agent = await _context.Agents.FindAsync(vacateRequest.AssignedAgentId.Value);
+            if (agent != null)
+            {
+                try { await _emailService.SendVacateAssignedAgentEmailAsync(agent.Email, agent.FirstName, houseNumber, agent.Id.ToString(), true); }
+                catch (Exception ex) { _logger.LogError(ex, "Failed to send vacate inspection email to agent {AgentId}", agent.Id); }
+                try { await _notificationService.SendToUserAsync(agent.Id.ToString(), $"The tenant of house {houseNumber} is moving out in {monthLabel}. You will do the moving-out inspection.", "property", "Vacate", vacateRequest.Id.ToString()); }
+                catch (Exception ex) { _logger.LogError(ex, "Failed to notify agent of approved notice"); }
+            }
+        }
+        return Ok(new { success = true, message = "Notice approved. The house can now be listed and the tenant has been told." });
+    }
+
+    // POST /api/vacate/{id}/change-month — move an approved notice's month later or earlier (2 Jan 2027). The new
+    // month waits for the same approvers; until then the current month stays in force.
+    [HttpPost("{id:guid}/change-month")]
+    [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager,Agent,Tenant")]
+    public async Task<IActionResult> ChangeMonth(Guid id, [FromBody] ChangeVacateMonthDto dto)
+    {
+        var callerId = GetCallerId();
+        var callerRole = User.FindFirstValue(ClaimTypes.Role) ?? string.Empty;
+        var v = await _context.VacateRequests.FirstOrDefaultAsync(r => r.Id == id && !r.IsDeleted);
+        if (v == null)
+            return NotFound(new { success = false, message = "Moving-out notice not found." });
+        if (!await CallerMayActForTenantAsync(v, callerRole, callerId))
+            return Forbid();
+        if (v.NoticeApprovedAt == null)
+            return BadRequest(new { success = false, message = "The notice is still waiting for approval. Cancel it and give a new one instead." });
+        if (v.ProposedVacateMonth != null)
+            return BadRequest(new { success = false, message = "A change of month is already waiting for approval." });
+        var blocked = await ChangeBlockedReasonAsync(v);
+        if (blocked != null)
+            return BadRequest(new { success = false, message = blocked });
+
+        var tenant = await _context.Tenants.Include(t => t.House).ThenInclude(h => h!.Flat)
+            .FirstOrDefaultAsync(t => t.Id == v.TenantId);
+        if (tenant?.House?.Flat == null)
+            return BadRequest(new { success = false, message = "Tenant is not assigned to a house." });
+
+        DateTime picked;
+        try { picked = new DateTime(dto.VacateYear, dto.VacateMonth, 1); }
+        catch { return BadRequest(new { success = false, message = "Invalid moving-out month." }); }
+        if (picked.Year == v.VacateYear && picked.Month == v.VacateMonth)
+            return BadRequest(new { success = false, message = "That is already the moving-out month." });
+
+        var depositMonths = v.SitDeposit ? Math.Max(1, v.DepositMonthsCovered) : 0;
+        var allowed = VacateMonthRules.AllowedMonths(ShmsBackend.Api.Utilities.Eat.Now, tenant.House.Flat.VacateNoticeDeadlineDay, depositMonths);
+        if (!allowed.Contains(picked))
+            return BadRequest(new { success = false, message = $"Pick a month from {allowed[0]:MMMM yyyy} to {allowed[^1]:MMMM yyyy}." });
+
+        var breakdown = await _notice.BreakdownAsync(tenant, tenant.House, dto.VacateMonth, dto.VacateYear, depositMonths);
+        if (breakdown.ForfeitAmount > 0 && !dto.AcceptForfeit)
+            return BadRequest(new
+            {
+                success = false,
+                errorType = "ForfeitConfirmNeeded",
+                breakdown,
+                message = $"KES {breakdown.ForfeitAmount:N0} paid ahead will be forfeited if you move out in {breakdown.VacateLabel}. Confirm to go on."
+            });
+
+        var firstStep = await _context.ApprovalSequenceSteps.Where(s => s.Module == "Vacate").OrderBy(s => s.StepOrder).FirstOrDefaultAsync();
+        if (firstStep == null)
+            return BadRequest(new { success = false, message = "No approval sequence has been configured for Vacate. Please contact management." });
+
+        v.ProposedVacateMonth = dto.VacateMonth;
+        v.ProposedVacateYear = dto.VacateYear;
+        v.ProposedChangeAt = DateTime.UtcNow;
+        v.ProposedChangeById = callerId;
+        v.ProposedChangeByRole = callerRole;
+        v.ProposedChangeReason = string.IsNullOrWhiteSpace(dto.Reason) ? null : dto.Reason.Trim();
+        v.ProposedForfeitAcceptedAmount = breakdown.ForfeitAmount > 0 ? breakdown.ForfeitAmount : null;
+        v.ChangeApprovalStepOrder = firstStep.StepOrder;
+        v.UpdatedAt = DateTime.UtcNow;
+        await _context.SaveChangesAsync();
+
+        var houseNumber = tenant.House.HouseNumber;
+        var from = VacateNoticeService.MonthLabel(v.VacateYear, v.VacateMonth);
+        await NotifyFirstApproverAsync(firstStep, $"A change of moving-out month ({from} → {breakdown.VacateLabel})", v, houseNumber);
+        if (callerRole != "Tenant")
+            await NotifyTenantOfNoticeAsync(v, $"A change of your moving-out month from {from} to {breakdown.VacateLabel} (house {houseNumber}) has been asked for and is waiting for approval. Until then you move out in {from}.");
+        return Ok(new { success = true, message = "Sent for approval. The current month stays until it is approved." });
+    }
+
+    // PATCH /api/vacate/{id}/month-change-action — an approver's decision on a change of month.
+    [HttpPatch("{id:guid}/month-change-action")]
+    [Authorize(Roles = "SuperAdmin,Admin,Secretary,Manager")]
+    public async Task<IActionResult> MonthChangeAction(Guid id, [FromBody] VacateMonthChangeActionDto dto)
+    {
+        var callerId = GetCallerId();
+        var v = await _context.VacateRequests.FirstOrDefaultAsync(r => r.Id == id && !r.IsDeleted);
+        if (v == null)
+            return NotFound(new { success = false, message = "Moving-out notice not found." });
+        if (v.ProposedVacateMonth == null || v.ProposedVacateYear == null || v.ChangeApprovalStepOrder == null)
+            return BadRequest(new { success = false, message = "No change of month is waiting for approval." });
+
+        var steps = await _context.ApprovalSequenceSteps.Where(s => s.Module == "Vacate").OrderBy(s => s.StepOrder).ToListAsync();
+        var currentStep = steps.FirstOrDefault(s => s.StepOrder == v.ChangeApprovalStepOrder);
+        if (currentStep == null)
+            return BadRequest(new { success = false, message = "This change is not waiting for an approval step." });
+        if (currentStep.ApproverId != callerId)
+            return Forbid();
+        if (!dto.Approved && string.IsNullOrWhiteSpace(dto.Notes))
+            return BadRequest(new { success = false, message = "Rejection notes are required." });
+
+        var house = await _context.Houses.FirstOrDefaultAsync(h => h.Id == v.HouseId);
+        var houseNumber = house?.HouseNumber ?? "";
+        var from = VacateNoticeService.MonthLabel(v.VacateYear, v.VacateMonth);
+        var to = VacateNoticeService.MonthLabel(v.ProposedVacateYear.Value, v.ProposedVacateMonth.Value);
+
+        _context.VacateApprovalActions.Add(new VacateApprovalAction
+        {
+            Id = Guid.NewGuid(),
+            VacateRequestId = v.Id,
+            AttemptNumber = v.ApprovalAttemptNumber,
+            StepOrder = currentStep.StepOrder,
+            Stage = "MonthChange",
+            ApproverId = callerId,
+            Decision = dto.Approved ? "Approved" : "Rejected",
+            Notes = string.IsNullOrWhiteSpace(dto.Notes) ? $"{from} → {to}" : $"{from} → {to}. {dto.Notes}",
+            ActionedAt = DateTime.UtcNow
+        });
+
+        void ClearProposal()
+        {
+            v.ProposedVacateMonth = null;
+            v.ProposedVacateYear = null;
+            v.ProposedChangeAt = null;
+            v.ProposedChangeById = null;
+            v.ProposedChangeByRole = null;
+            v.ProposedChangeReason = null;
+            v.ProposedForfeitAcceptedAmount = null;
+            v.ChangeApprovalStepOrder = null;
+            v.UpdatedAt = DateTime.UtcNow;
+        }
+
+        if (!dto.Approved)
+        {
+            ClearProposal();
+            await _context.SaveChangesAsync();
+            await NotifyTenantOfNoticeAsync(v, $"The change of your moving-out month to {to} (house {houseNumber}) was not approved. You still move out in {from}. Reason: {dto.Notes}");
+            return Ok(new { success = true, message = "The change was refused. The tenant has been told." });
+        }
+
+        var nextStep = steps.FirstOrDefault(s => s.StepOrder > currentStep.StepOrder);
+        if (nextStep != null)
+        {
+            v.ChangeApprovalStepOrder = nextStep.StepOrder;
+            v.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            await NotifyFirstApproverAsync(nextStep, $"A change of moving-out month ({from} → {to})", v, houseNumber);
+            return Ok(new { success = true, message = "Approved. Advanced to the next approval step." });
+        }
+
+        // Checked again at the last step: the month may have arrived, or an incoming tenant paid, in the meantime.
+        var blocked = await ChangeBlockedReasonAsync(v);
+        if (blocked != null)
+        {
+            ClearProposal();
+            await _context.SaveChangesAsync();
+            await NotifyTenantOfNoticeAsync(v, $"The change of your moving-out month to {to} (house {houseNumber}) could not be made: {blocked} You move out in {from}.");
+            return BadRequest(new { success = false, message = blocked + " The change has been dropped." });
+        }
+
+        v.VacateMonth = v.ProposedVacateMonth.Value;
+        v.VacateYear = v.ProposedVacateYear.Value;
+        v.ForfeitAcceptedAmount = v.ProposedForfeitAcceptedAmount;
+        v.ForfeitAcceptedAt = v.ProposedForfeitAcceptedAmount.HasValue ? DateTime.UtcNow : null;
+        ClearProposal();
+        await _notice.ApplyDepositMonthsAsync(v);
+        // An incoming tenant who hasn't paid was given a start month after the old month; they register again.
+        var removed = await _notice.RemoveUnpaidSuccessorsAsync(v);
+        await _context.SaveChangesAsync();
+
+        await NotifyTenantOfNoticeAsync(v, $"Your moving-out month (house {houseNumber}) has changed from {from} to {to}.");
+        if (v.AssignedAgentId.HasValue)
+        {
+            try { await _notificationService.SendToUserAsync(v.AssignedAgentId.Value.ToString(), $"The tenant of house {houseNumber} now moves out in {to} (was {from}).", "property", "Vacate", v.Id.ToString()); }
+            catch (Exception ex) { _logger.LogError(ex, "Failed to notify agent of month change"); }
+        }
+        if (removed > 0)
+            _logger.LogInformation("Removed {Count} unpaid incoming registration(s) on house {HouseId} after a month change", removed, v.HouseId);
+        return Ok(new { success = true, message = $"Approved. The moving-out month is now {to}." });
     }
 
     // PATCH /api/vacate/{id}/resubmit
@@ -2629,6 +3026,22 @@ public class CreateVacateRequestDto
     public Guid TenantId { get; set; }
     public int VacateMonth { get; set; }
     public int VacateYear { get; set; }
+    // The person giving the notice has seen the forfeit breakdown and accepts it (needed only when money is at risk).
+    public bool AcceptForfeit { get; set; }
+}
+
+public class ChangeVacateMonthDto
+{
+    public int VacateMonth { get; set; }
+    public int VacateYear { get; set; }
+    public bool AcceptForfeit { get; set; }
+    public string? Reason { get; set; }
+}
+
+public class VacateMonthChangeActionDto
+{
+    public bool Approved { get; set; }
+    public string? Notes { get; set; }
 }
 
 public class CancelVacateRequestDto

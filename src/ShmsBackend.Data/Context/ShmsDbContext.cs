@@ -307,6 +307,19 @@ public class ShmsDbContext : DbContext
         });
 
         // ── Flat Configuration ───────────────────────────────────────────────
+        // Moving-out rebuild (2 Jan 2027): money columns on the notice, and which decision an approval row is.
+        modelBuilder.Entity<VacateRequest>(entity =>
+        {
+            entity.Property(e => e.ForfeitAcceptedAmount).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.ProposedForfeitAcceptedAmount).HasColumnType("decimal(18,2)");
+            entity.Property(e => e.ProposedChangeByRole).HasMaxLength(30);
+            entity.Property(e => e.ProposedChangeReason).HasMaxLength(500);
+        });
+        modelBuilder.Entity<VacateApprovalAction>(entity =>
+        {
+            entity.Property(e => e.Stage).HasMaxLength(20).HasDefaultValue("Inspection");
+        });
+
         modelBuilder.Entity<Flat>(entity =>
         {
             entity.HasKey(e => e.Id);

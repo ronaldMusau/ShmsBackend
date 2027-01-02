@@ -17,6 +17,25 @@ public class VacateRequest : ISoftDelete
     public int VacateMonth { get; set; }
     public int VacateYear { get; set; }
     public bool SitDeposit { get; set; }
+    // Moving-out rebuild (2 Jan 2027). A sitting tenant's deposit covers the last N months up to and including the
+    // moving-out month; N is the deposit months the tenant actually paid, fixed when the notice is given.
+    public int DepositMonthsCovered { get; set; }
+    // The notice itself is approved first (same Vacate approvers), before any inspection. From then on the house can
+    // be listed, a new tenant can pre-register, and nobody can pay past the moving-out month.
+    public DateTime? NoticeApprovedAt { get; set; }
+    // What the paid-ahead money was when the tenant (or staff for them) accepted the forfeit warning.
+    public decimal? ForfeitAcceptedAmount { get; set; }
+    public DateTime? ForfeitAcceptedAt { get; set; }
+    // A change of the moving-out month (later or earlier) waiting for approval; the current month stays in force until
+    // it is approved. ChangeApprovalStepOrder is the approval step it is waiting on.
+    public int? ProposedVacateMonth { get; set; }
+    public int? ProposedVacateYear { get; set; }
+    public DateTime? ProposedChangeAt { get; set; }
+    public Guid? ProposedChangeById { get; set; }
+    public string? ProposedChangeByRole { get; set; }
+    public string? ProposedChangeReason { get; set; }
+    public decimal? ProposedForfeitAcceptedAmount { get; set; }
+    public int? ChangeApprovalStepOrder { get; set; }
     public Guid? AssignedAgentId { get; set; }
     public DateTime? InspectionAssignedAt { get; set; }
     public DateTime? InspectionSubmittedAt { get; set; }

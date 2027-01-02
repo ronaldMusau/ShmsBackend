@@ -37,12 +37,13 @@ public class VacateOwedCalculator
         return (house.RentFee, house.DepositFee);
     }
 
-    // An approved vacate that hasn't been cleared yet. ClearVacateRequest only sets ClosedAt (Status stays
-    // "Approved"), so ClosedAt — not Status — is what marks it finished.
+    // A moving-out notice that has been approved and isn't finished yet (2 Jan 2027: the notice is approved first,
+    // before the inspection). ClosedAt marks a finished one; a cancelled one is never in force.
     public async Task<VacateRequest?> GetActiveApprovedVacateRequestAsync(Guid tenantId)
     {
         return await _context.VacateRequests
-            .Where(v => v.TenantId == tenantId && v.Status == "Approved" && v.ClosedAt == null && !v.IsDeleted)
+            .Where(v => v.TenantId == tenantId && v.NoticeApprovedAt != null && v.ClosedAt == null && !v.IsDeleted
+                && v.Status != "Cancelled" && v.Status != "Closed")
             .OrderByDescending(v => v.CreatedAt)
             .FirstOrDefaultAsync();
     }
@@ -101,8 +102,8 @@ public class VacateOwedCalculator
 
         var tenant = await _context.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
         var vacate = await GetActiveApprovedVacateRequestAsync(tenantId);
-        var skipThroughMonth = vacate != null && vacate.SitDeposit
-            && vacate.VacateMonth == throughMonth && vacate.VacateYear == throughYear;
+        // The months the deposit sits for (the last N up to the moving-out month) are never billed.
+        var coveredMonths = vacate != null && vacate.SitDeposit ? Math.Max(1, vacate.DepositMonthsCovered) : 0;
 
         // Same "month already covered" check as GenerateMonthlyPaymentsAsync — any non-deleted row, initial included.
         var billedMonths = (await _context.Payments
@@ -117,14 +118,14 @@ public class VacateOwedCalculator
         var cursorYear = today.Year;
         while (cursorYear < throughYear || (cursorYear == throughYear && cursorMonth <= throughMonth))
         {
-            var isThroughMonth = cursorMonth == throughMonth && cursorYear == throughYear;
-            // GenerateMonthlyPaymentsAsync bills nothing before the lease start, nor the vacate month when the
-            // deposit sits for it.
+            // GenerateMonthlyPaymentsAsync bills nothing before the lease start, nor the months the deposit sits for.
             var beforeLeaseStart = tenant?.LeaseStartMonth != null && tenant.LeaseStartYear != null
                 && (cursorYear < tenant.LeaseStartYear.Value
                     || (cursorYear == tenant.LeaseStartYear.Value && cursorMonth < tenant.LeaseStartMonth.Value));
 
-            if (!billedMonths.Contains((cursorYear, cursorMonth)) && !beforeLeaseStart && !(isThroughMonth && skipThroughMonth))
+            var depositCovered = vacate != null
+                && VacateMonthRules.IsDepositCovered(cursorYear, cursorMonth, vacate.VacateYear, vacate.VacateMonth, coveredMonths);
+            if (!billedMonths.Contains((cursorYear, cursorMonth)) && !beforeLeaseStart && !depositCovered)
             {
                 estimate += (await PriceForMonthAsync(house, cursorMonth, cursorYear)).Rent;
             }

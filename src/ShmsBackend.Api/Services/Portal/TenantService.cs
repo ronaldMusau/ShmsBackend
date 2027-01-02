@@ -101,7 +101,7 @@ public class TenantService : ITenantService
                 // Only a notice that is still open counts (2 Jan 2027): a closed one from an earlier tenancy
                 // (the tenant came back to the same house) must not make an occupied house look free.
                 revivalApprovedVacate = await _context.VacateRequests
-                    .Where(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.Status == "Approved" && r.ClosedAt == null)
+                    .Where(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.NoticeApprovedAt != null && r.ClosedAt == null && r.Status != "Cancelled" && r.Status != "Closed")
                     .OrderByDescending(r => r.CreatedAt)
                     .FirstOrDefaultAsync();
 
@@ -248,7 +248,7 @@ public class TenantService : ITenantService
         {
             // Only a notice that is still open counts (same as the revival branch above).
             approvedVacate = await _context.VacateRequests
-                .Where(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.Status == "Approved" && r.ClosedAt == null)
+                .Where(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.NoticeApprovedAt != null && r.ClosedAt == null && r.Status != "Cancelled" && r.Status != "Closed")
                 .OrderByDescending(r => r.CreatedAt)
                 .FirstOrDefaultAsync();
 

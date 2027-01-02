@@ -29,7 +29,7 @@ public interface IPaymentService
     Task CheckOverduePaymentsAsync();
     Task SendRentChangeRemindersAsync();
     Task<VacateSettlementResult> CalculateVacateSettlementAsync(Guid vacateRequestId);
-    Task<decimal> GetForfeitableAdvanceAsync(Guid tenantId, Guid houseId, int tenancyCycle, int vacateMonth, int vacateYear);
+    Task<decimal> GetForfeitableAdvanceAsync(Guid tenantId, Guid houseId, int tenancyCycle, int vacateMonth, int vacateYear, int depositMonthsCovered = 0);
     Task<VacateRequest?> GetActiveApprovedVacateRequestAsync(Guid tenantId);
     Task<VacateOwedBreakdown> GetOwedThroughMonthAsync(Guid tenantId, Guid houseId, int tenancyCycle, int throughMonth, int throughYear);
 }
@@ -224,11 +224,14 @@ public class PaymentService : IPaymentService
 
         // Every month through an approved vacate month is settled — paying ahead past it is never allowed, so
         // stop here rather than creating (and saving) a row the caller's vacate cap check would then refuse.
+        // A sitting tenant's deposit pays their last N months, so paying stops at the month before them (2 Jan 2027).
         var activeVacate = await _vacateOwedCalculator.GetActiveApprovedVacateRequestAsync(tenantId);
-        if (activeVacate != null
-            && (cursorYear > activeVacate.VacateYear
-                || (cursorYear == activeVacate.VacateYear && cursorMonth > activeVacate.VacateMonth)))
-            return (null, true);
+        if (activeVacate != null)
+        {
+            var covered = activeVacate.SitDeposit ? Math.Max(1, activeVacate.DepositMonthsCovered) : 0;
+            if (cursorYear * 12 + cursorMonth > activeVacate.VacateYear * 12 + activeVacate.VacateMonth - covered)
+                return (null, true);
+        }
 
         // If an unpaid row already exists for the target month, return it instead of creating a duplicate
         var existingForMonth = await _context.Payments.FirstOrDefaultAsync(p =>
@@ -1380,16 +1383,16 @@ public class PaymentService : IPaymentService
                 var existing = rowsOnHouse.Select(r => new RentMonthPlan.YearMonth(r.Year, r.Month)).ToList();
                 RentMonthPlan.YearMonth? firstRow = existing.Count == 0 ? null : existing.MinBy(e => e.Index);
 
-                var activeVacate = await _context.VacateRequests.FirstOrDefaultAsync(r =>
-                    r.TenantId == tenant.Id && !r.IsDeleted
-                    && r.Status != "Closed" && r.Status != "Cancelled" && r.ClosedAt == null);
+                // Only an approved notice changes billing (2 Jan 2027): a notice still waiting for approval bills as usual.
+                var activeVacate = await _vacateOwedCalculator.GetActiveApprovedVacateRequestAsync(tenant.Id);
 
                 RentMonthPlan.YearMonth? lease = tenant.LeaseStartMonth.HasValue && tenant.LeaseStartYear.HasValue
                     ? new RentMonthPlan.YearMonth(tenant.LeaseStartYear.Value, tenant.LeaseStartMonth.Value) : null;
                 RentMonthPlan.YearMonth? vacate = activeVacate == null ? null
                     : new RentMonthPlan.YearMonth(activeVacate.VacateYear, activeVacate.VacateMonth);
 
-                var months = RentMonthPlan.MonthsToCreate(nowYm, lease, firstRow, existing, vacate, activeVacate?.SitDeposit ?? false);
+                var coveredMonths = activeVacate is { SitDeposit: true } ? Math.Max(1, activeVacate.DepositMonthsCovered) : 0;
+                var months = RentMonthPlan.MonthsToCreate(nowYm, lease, firstRow, existing, vacate, coveredMonths);
                 if (months.Count == 0) continue;
 
                 var house = tenant.House!;
@@ -1522,7 +1525,7 @@ public class PaymentService : IPaymentService
     // The anchor is the vacate month at settlement/request time, or the current month before one is chosen.
     // The result never grows as the anchor moves later, so a later vacate month can only shrink it.
     public async Task<decimal> GetForfeitableAdvanceAsync(
-        Guid tenantId, Guid houseId, int tenancyCycle, int vacateMonth, int vacateYear)
+        Guid tenantId, Guid houseId, int tenancyCycle, int vacateMonth, int vacateYear, int depositMonthsCovered = 0)
     {
         var cycleRows = _context.Payments.Where(p =>
             p.TenantId == tenantId
@@ -1530,12 +1533,21 @@ public class PaymentService : IPaymentService
             && p.TenancyCycle == tenancyCycle
             && !p.IsDeleted);
 
+        // A sitting tenant's deposit covers the last N months up to the moving-out month (2 Jan 2027), so rent paid
+        // for those months is money paid ahead too, like months after the moving-out month. The rent part of the
+        // first payment is never counted: the initial row stays due, as the tenant's real first month.
+        var lastBilled = vacateYear * 12 + vacateMonth - Math.Max(0, depositMonthsCovered);
+        var lastBilledYear = (lastBilled - 1) / 12;
+        var lastBilledMonth = (lastBilled - 1) % 12 + 1;
+
         var paidAfterVacate = await cycleRows
-            .Where(p => p.Year > vacateYear || (p.Year == vacateYear && p.Month > vacateMonth))
+            .Where(p => !p.IsInitialPayment
+                && (p.Year > lastBilledYear || (p.Year == lastBilledYear && p.Month > lastBilledMonth)))
             .SumAsync(p => p.AmountPaid);
 
         var throughVacate = cycleRows
-            .Where(p => p.Year < vacateYear || (p.Year == vacateYear && p.Month <= vacateMonth));
+            .Where(p => p.IsInitialPayment
+                || p.Year < lastBilledYear || (p.Year == lastBilledYear && p.Month <= lastBilledMonth));
         var paidThroughVacate = await throughVacate.SumAsync(p => p.AmountPaid);
         var dueThroughVacate = await throughVacate
             .Where(p => p.PaymentStatus != PaymentTransactionStatus.Cancelled
@@ -1728,9 +1740,10 @@ public class PaymentService : IPaymentService
         var totalDamages = vacateRequest.InspectionLines.Sum(l => l.AssessedAmount ?? 0m);
         var totalOwed = totalDamages;
 
+        var coveredMonths = vacateRequest.SitDeposit ? Math.Max(1, vacateRequest.DepositMonthsCovered) : 0;
         var advanceBalance = await GetForfeitableAdvanceAsync(
             vacateRequest.TenantId, vacateRequest.HouseId, vacateRequest.TenancyCycle,
-            vacateRequest.VacateMonth, vacateRequest.VacateYear);
+            vacateRequest.VacateMonth, vacateRequest.VacateYear, coveredMonths);
         var advanceAppliedToDamages = Math.Min(advanceBalance, totalOwed);
         var advanceForfeitedUnused = advanceBalance - advanceAppliedToDamages;
         var remainingAfterAdvance = Math.Max(0, totalOwed - advanceBalance);
@@ -1741,8 +1754,10 @@ public class PaymentService : IPaymentService
 
         if (vacateRequest.SitDeposit)
         {
-            depositApplied = Math.Min(depositFee, remainingAfterAdvance);
-            remainingAfterDeposit = Math.Max(0, remainingAfterAdvance - depositFee);
+            // A sitting tenant's deposit has already paid their last N months (2 Jan 2027, fixes V2: it was being
+            // used a second time for damages). Damages are paid by the tenant, after any money paid ahead.
+            depositApplied = 0m;
+            remainingAfterDeposit = remainingAfterAdvance;
         }
         else
         {
@@ -1773,7 +1788,7 @@ public class PaymentService : IPaymentService
         // Spell out the sum so the tenant can see why the amount differs from the damages
         // (26 Dec 2026: "the amount is 11 and we paid 1, I don't understand"). Whole shillings.
         var advanceText = advanceAppliedToDamages > 0 ? $", less KES {advanceAppliedToDamages:N0} from your advance payment" : "";
-        var depositText = depositFee > 0 ? $", less your KES {depositFee:N0} deposit" : "";
+        var depositText = depositFee > 0 && !vacateRequest.SitDeposit ? $", less your KES {depositFee:N0} deposit" : "";
 
         if (remainingAfterDeposit > 0)
         {

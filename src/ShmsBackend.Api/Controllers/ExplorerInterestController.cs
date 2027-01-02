@@ -50,7 +50,7 @@ public class ExplorerInterestController : ControllerBase
             return ("now", null, null);
 
         var vacate = await _context.VacateRequests
-            .Where(v => v.HouseId == house.Id && v.Status == "Approved" && v.ClosedAt == null && !v.IsDeleted)
+            .Where(v => v.HouseId == house.Id && v.NoticeApprovedAt != null && v.ClosedAt == null && v.Status != "Cancelled" && v.Status != "Closed" && !v.IsDeleted)
             .OrderByDescending(v => v.CreatedAt)
             .Select(v => new { v.VacateMonth, v.VacateYear })
             .FirstOrDefaultAsync();

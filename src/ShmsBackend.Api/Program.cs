@@ -194,6 +194,7 @@ builder.Services.AddScoped<IPayoutService, PayoutService>();
 builder.Services.AddScoped<ShmsBackend.Api.Services.Security.IStepUpService, ShmsBackend.Api.Services.Security.StepUpService>();
 builder.Services.AddScoped<IPaymentDistributionService, PaymentDistributionService>();
 builder.Services.AddScoped<VacateOwedCalculator>();
+builder.Services.AddScoped<VacateNoticeService>();
 builder.Services.AddScoped<VacateClosureService>();
 builder.Services.AddScoped<IRewardService, RewardService>();
 builder.Services.AddScoped<IPaymentService, PaymentService>();

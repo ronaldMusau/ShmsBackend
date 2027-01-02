@@ -7,7 +7,7 @@ namespace ShmsBackend.Api.Services.Payment;
 ///  - from the later of the lease start and the tenant's first row on their current house, up to this month;
 ///  - never more than <see cref="MaxMonthsBack"/> months back;
 ///  - never a month that already has a row, never before the lease starts;
-///  - never after the vacate month, and not the vacate month itself when the deposit sits in for it.
+///  - never after the vacate month, and none of the last N months when the deposit sits in for them.
 /// </summary>
 public static class RentMonthPlan
 {
@@ -27,6 +27,16 @@ public static class RentMonthPlan
         IEnumerable<YearMonth> existing,
         YearMonth? vacateMonth,
         bool sitDepositForVacateMonth)
+        => MonthsToCreate(now, leaseStart, firstRowOnHouse, existing, vacateMonth, sitDepositForVacateMonth ? 1 : 0);
+
+    /// <summary>As above, with the number of months the deposit covers, ending with the vacate month (2 Jan 2027).</summary>
+    public static IReadOnlyList<YearMonth> MonthsToCreate(
+        YearMonth now,
+        YearMonth? leaseStart,
+        YearMonth? firstRowOnHouse,
+        IEnumerable<YearMonth> existing,
+        YearMonth? vacateMonth,
+        int depositMonthsCovered)
     {
         // With no row on the current house yet there is nothing to measure from: only this month, as before.
         var startIndex = firstRowOnHouse?.Index ?? now.Index;
@@ -42,7 +52,7 @@ public static class RentMonthPlan
             if (vacateMonth is { } v)
             {
                 if (i > v.Index) continue;
-                if (i == v.Index && sitDepositForVacateMonth) continue;
+                if (depositMonthsCovered > 0 && i > v.Index - depositMonthsCovered) continue;
             }
             result.Add(YearMonth.FromIndex(i));
         }
