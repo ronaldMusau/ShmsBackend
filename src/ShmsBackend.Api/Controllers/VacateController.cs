@@ -99,6 +99,9 @@ public class VacateController : ControllerBase
         var blocked = await ChangeBlockedReasonAsync(v);
         return new
         {
+            tenantId = v.TenantId,
+            // The agent inspects in the moving-out month (2 Jan 2027), not before.
+            inspectionOpen = v.NoticeApprovedAt != null && MonthHasArrived(v) && v.Status == "Open" && v.InspectionSubmittedAt == null,
             noticeApprovedAt = v.NoticeApprovedAt,
             noticePending = v.Status == "NoticePending",
             depositMonthsCovered = v.SitDeposit ? Math.Max(1, v.DepositMonthsCovered) : 0,
@@ -726,6 +729,11 @@ public class VacateController : ControllerBase
         if (vacateRequest.Status != "Open")
             return BadRequest(new { success = false, message = "Inspection lines can only be added to an open vacate request." });
 
+        // The inspection is done in the moving-out month (2 Jan 2027): doing it earlier would stop the tenant from
+        // cancelling or changing the month, which they may do until then.
+        if (vacateRequest.NoticeApprovedAt == null || !MonthHasArrived(vacateRequest))
+            return BadRequest(new { success = false, message = $"The inspection opens in {VacateNoticeService.MonthLabel(vacateRequest.VacateYear, vacateRequest.VacateMonth)}, the moving-out month." });
+
         if (vacateRequest.InspectionSubmittedAt != null)
             return BadRequest(new { success = false, message = "This inspection has already been submitted." });
 
@@ -872,6 +880,9 @@ public class VacateController : ControllerBase
 
         if (vacateRequest.Status != "Open")
             return BadRequest(new { success = false, message = "This vacate request cannot be submitted." });
+
+        if (vacateRequest.NoticeApprovedAt == null || !MonthHasArrived(vacateRequest))
+            return BadRequest(new { success = false, message = $"The inspection opens in {VacateNoticeService.MonthLabel(vacateRequest.VacateYear, vacateRequest.VacateMonth)}, the moving-out month." });
 
         if (vacateRequest.InspectionSubmittedAt != null)
             return BadRequest(new { success = false, message = "This inspection has already been submitted." });
@@ -1245,6 +1256,7 @@ public class VacateController : ControllerBase
                 {
                     a.AttemptNumber,
                     a.StepOrder,
+                    a.Stage,
                     a.Decision,
                     a.Notes,
                     approverName = approvers.TryGetValue(a.ApproverId, out var name) ? name : a.ApproverId.ToString(),
