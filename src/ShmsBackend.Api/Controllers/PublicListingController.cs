@@ -411,7 +411,7 @@ public class PublicListingController : ControllerBase
                      && !h.IsListingHidden
                      && _context.HouseTypeImages.Any(hti => hti.FlatId == h.FlatId && hti.HouseTypeId == h.HouseTypeId)
                      && _context.VacateRequests
-                         .Any(v => v.HouseId == h.Id && v.Status == "Approved" && !v.IsDeleted)
+                         .Any(v => v.HouseId == h.Id && v.Status == "Approved" && v.ClosedAt == null && !v.IsDeleted)
                      // Double-booking guard: once someone has actually pre-registered AND PAID against
                      // this house (any non-deleted, paid tenant who isn't the specific outgoing tenant
                      // named by the approved vacate request), it's no longer available. An unpaid
@@ -419,7 +419,7 @@ public class PublicListingController : ControllerBase
                      // replace-stale-unpaid-registration logic and the 72h expiry sweep.
                      && !_context.Tenants.Any(t => t.HouseId == h.Id && !t.IsDeleted && t.TenantStatus != TenantStatus.SettlingVacate
                          && t.HasCompletedInitialPayment
-                         && !_context.VacateRequests.Any(v2 => v2.HouseId == h.Id && v2.Status == "Approved" && !v2.IsDeleted && v2.TenantId == t.Id)));
+                         && !_context.VacateRequests.Any(v2 => v2.HouseId == h.Id && v2.Status == "Approved" && v2.ClosedAt == null && !v2.IsDeleted && v2.TenantId == t.Id)));
 
         if (!string.IsNullOrEmpty(county))
             query = query.Where(h => h.Flat != null && h.Flat.County == county);
@@ -439,7 +439,7 @@ public class PublicListingController : ControllerBase
         var flatIds = houses.Select(h => h.FlatId).Distinct().ToList();
 
         var vacateData = await _context.VacateRequests
-            .Where(v => houseIds.Contains(v.HouseId) && v.Status == "Approved" && !v.IsDeleted)
+            .Where(v => houseIds.Contains(v.HouseId) && v.Status == "Approved" && v.ClosedAt == null && !v.IsDeleted)
             .Select(v => new { v.HouseId, v.VacateMonth, v.VacateYear, v.CreatedAt })
             .ToListAsync();
 

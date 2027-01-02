@@ -56,6 +56,18 @@ public class TenantService : ITenantService
         _cacheHelper = cacheHelper;
     }
 
+    // A new tenant can't overlap the one moving out (2 Jan 2027): their first month is the month after the
+    // moving-out month at the earliest. Both tenants would otherwise be billed for the same month.
+    private static void EnsureStartsAfterMovingOut(int month, int year, VacateRequest? movingOut)
+    {
+        if (movingOut == null) return;
+        var firstFree = movingOut.VacateYear * 12 + movingOut.VacateMonth + 1;
+        if (year * 12 + month < firstFree)
+            throw new InvalidOperationException("The current tenant is moving out at the end of "
+                + new DateTime(movingOut.VacateYear, movingOut.VacateMonth, 1).ToString("MMMM yyyy")
+                + ". The new tenant's first month must be after that.");
+    }
+
     public async Task<Tenant> CreateAsync(CreateTenantDto dto)
     {
         // A tenant is someone in a house (Ronald, 2 Jan 2027): the flat and house are required, and the flat must
@@ -86,8 +98,12 @@ public class TenantService : ITenantService
             VacateRequest? revivalApprovedVacate = null;
             if (dto.HouseId.HasValue)
             {
+                // Only a notice that is still open counts (2 Jan 2027): a closed one from an earlier tenancy
+                // (the tenant came back to the same house) must not make an occupied house look free.
                 revivalApprovedVacate = await _context.VacateRequests
-                    .FirstOrDefaultAsync(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.Status == "Approved");
+                    .Where(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.Status == "Approved" && r.ClosedAt == null)
+                    .OrderByDescending(r => r.CreatedAt)
+                    .FirstOrDefaultAsync();
 
                 // Pre-registration is allowed once the house has an Approved vacate request, even before
                 // the outgoing tenant's status has flipped to SettlingVacate — but only THAT specific
@@ -169,6 +185,7 @@ public class TenantService : ITenantService
             // already resolved above for the widened exclusivity check; reused here as-is.
             if (dto.LeaseStartMonth.HasValue && dto.LeaseStartYear.HasValue)
             {
+                EnsureStartsAfterMovingOut(dto.LeaseStartMonth.Value, dto.LeaseStartYear.Value, revivalApprovedVacate);
                 deleted.LeaseStartMonth = dto.LeaseStartMonth;
                 deleted.LeaseStartYear = dto.LeaseStartYear;
             }
@@ -229,8 +246,11 @@ public class TenantService : ITenantService
         VacateRequest? approvedVacate = null;
         if (dto.HouseId.HasValue)
         {
+            // Only a notice that is still open counts (same as the revival branch above).
             approvedVacate = await _context.VacateRequests
-                .FirstOrDefaultAsync(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.Status == "Approved");
+                .Where(r => r.HouseId == dto.HouseId && !r.IsDeleted && r.Status == "Approved" && r.ClosedAt == null)
+                .OrderByDescending(r => r.CreatedAt)
+                .FirstOrDefaultAsync();
 
             // Same widened exclusivity rule as the revival branch above: an Approved vacate request
             // excuses only its own named outgoing tenant from the "taken" check, not anyone else —
@@ -278,6 +298,7 @@ public class TenantService : ITenantService
         int? leaseStartYear = null;
         if (dto.LeaseStartMonth.HasValue && dto.LeaseStartYear.HasValue)
         {
+            EnsureStartsAfterMovingOut(dto.LeaseStartMonth.Value, dto.LeaseStartYear.Value, approvedVacate);
             leaseStartMonth = dto.LeaseStartMonth;
             leaseStartYear = dto.LeaseStartYear;
         }

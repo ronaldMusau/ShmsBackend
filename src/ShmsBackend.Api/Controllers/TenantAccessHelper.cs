@@ -13,7 +13,7 @@ public static class TenantAccessHelper
         if (!tenant.LeaseStartMonth.HasValue || !tenant.LeaseStartYear.HasValue)
             return false;
 
-        var now = DateTime.UtcNow;
+        var now = ShmsBackend.Api.Utilities.Eat.Now;   // the move-in month starts at midnight Nairobi time
         return now.Year < tenant.LeaseStartYear.Value
             || (now.Year == tenant.LeaseStartYear.Value && now.Month < tenant.LeaseStartMonth.Value);
     }
