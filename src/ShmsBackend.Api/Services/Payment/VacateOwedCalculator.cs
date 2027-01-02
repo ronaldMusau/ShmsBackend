@@ -83,13 +83,23 @@ public class VacateOwedCalculator
             && p.PaymentStatus != PaymentTransactionStatus.Failed
             && (p.Year < throughYear || (p.Year == throughYear && p.Month <= throughMonth)));
 
-        var overdue = await rowsThrough
-            .Where(p => p.DueDate < today)
-            .SumAsync(p => p.Amount - p.AmountPaid > 0 ? p.Amount - p.AmountPaid : 0m);
+        // Looking at another month (ignoreNotice): a row closed at what was paid because the current notice's
+        // deposit covers its month owes its full rent again, as it will once that month is no longer covered
+        // (VacateNoticeService.RestoreDepositMonthsAsync). Rows the deposit removed are estimated below.
+        var mark = VacateNoticeService.DepositMonthMark;
+        var overdue = ignoreNotice
+            ? await rowsThrough.Where(p => p.DueDate < today)
+                .SumAsync(p => (p.Description != null && p.Description.StartsWith(mark) && p.RentAmount != null && p.RentAmount > p.Amount ? p.RentAmount.Value : p.Amount) - p.AmountPaid > 0
+                    ? (p.Description != null && p.Description.StartsWith(mark) && p.RentAmount != null && p.RentAmount > p.Amount ? p.RentAmount.Value : p.Amount) - p.AmountPaid : 0m)
+            : await rowsThrough.Where(p => p.DueDate < today)
+                .SumAsync(p => p.Amount - p.AmountPaid > 0 ? p.Amount - p.AmountPaid : 0m);
 
-        var remaining = await rowsThrough
-            .Where(p => p.DueDate >= today)
-            .SumAsync(p => p.Amount - p.AmountPaid > 0 ? p.Amount - p.AmountPaid : 0m);
+        var remaining = ignoreNotice
+            ? await rowsThrough.Where(p => p.DueDate >= today)
+                .SumAsync(p => (p.Description != null && p.Description.StartsWith(mark) && p.RentAmount != null && p.RentAmount > p.Amount ? p.RentAmount.Value : p.Amount) - p.AmountPaid > 0
+                    ? (p.Description != null && p.Description.StartsWith(mark) && p.RentAmount != null && p.RentAmount > p.Amount ? p.RentAmount.Value : p.Amount) - p.AmountPaid : 0m)
+            : await rowsThrough.Where(p => p.DueDate >= today)
+                .SumAsync(p => p.Amount - p.AmountPaid > 0 ? p.Amount - p.AmountPaid : 0m);
 
         remaining += await EstimateUnbilledMonthsAsync(tenantId, houseId, tenancyCycle, throughMonth, throughYear, today, ignoreNotice);
 
