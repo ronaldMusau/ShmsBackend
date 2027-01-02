@@ -102,11 +102,21 @@ public class ConfirmedPaymentRecorder
         if (r.Amount.HasValue && Math.Abs(r.Amount.Value - expected) > 0.01m)
             return new RecordResult(false, 400, $"That amount does not match what was prompted (KES {expected:N2}).");
 
+        // An automatic recording takes the receipt from M-Pesa's held success callback when one is kept, so the payment and
+        // its notices carry the receipt instead of "receipt to follow" (never its amount: the amount is the one we prompted).
+        Guid? heldLogUsed = null;
+        if (receipt == null && by.Automatic)
+        {
+            var heldEarly = await HeldReceiptAsync(_db, cid, _mpesa);
+            if (heldEarly != null) { receipt = heldEarly.Value.Receipt; heldLogUsed = heldEarly.Value.LogId; }
+        }
+
         // the receipt must not already belong to another payment
         var used = receipt != null && ( await _db.PaymentApplications.AnyAsync(a => a.MpesaReceiptNumber == receipt)
                 || await _db.Payments.IgnoreQueryFilters().AnyAsync(p => p.MpesaReceiptNumber == receipt)
                 || await _db.ComplaintCheckoutAttempts.AnyAsync(a => a.MpesaReceiptNumber == receipt)
                 || await _db.VacateCheckoutAttempts.AnyAsync(a => a.MpesaReceiptNumber == receipt));
+        if (used && heldLogUsed != null) { receipt = null; heldLogUsed = null; used = false; }   // held copy already used elsewhere: record without it
         if (used) return new RecordResult(false, 400, "That receipt number is already recorded on another payment.");
 
         // M-Pesa itself must confirm the prompt was paid
@@ -141,7 +151,9 @@ public class ConfirmedPaymentRecorder
         _db.MpesaCallbackLogs.Add(new MpesaCallbackLog
         {
             CheckoutRequestId = cid, ResultCode = 0, RawJson = System.Text.Json.JsonSerializer.Serialize(cb),
-            Applied = false, Error = Cut(by.Automatic ? "Recorded automatically after M-Pesa confirmed it was paid (receipt to follow)" : $"Recorded by {by.Name} with receipt {receipt}", 500)
+            Applied = false, Error = Cut(by.Automatic
+                ? (receipt != null ? $"Recorded automatically after M-Pesa confirmed it was paid, receipt {receipt} from its callback" : "Recorded automatically after M-Pesa confirmed it was paid (receipt to follow)")
+                : $"Recorded by {by.Name} with receipt {receipt}", 500)
         });
         await _db.SaveChangesAsync();
 
@@ -177,6 +189,14 @@ public class ConfirmedPaymentRecorder
 
         var log = await _db.MpesaCallbackLogs.Where(l => l.CheckoutRequestId == cid && !l.Applied).OrderByDescending(l => l.ReceivedAt).FirstOrDefaultAsync();
         if (log != null) { log.Applied = true; log.AppliedAt = DateTime.UtcNow; await _db.SaveChangesAsync(); }
+
+        if (heldLogUsed != null)
+        {
+            var heldLogEarly = await _db.MpesaCallbackLogs.FirstAsync(l => l.Id == heldLogUsed.Value);
+            heldLogEarly.Applied = true; heldLogEarly.AppliedAt = DateTime.UtcNow;
+            heldLogEarly.Error = Cut("Receipt taken from this callback after M-Pesa confirmed the prompt was paid", 500);
+            await _db.SaveChangesAsync();
+        }
 
         await AddToReconciledAsync(cid, expected, receipt, by);
 

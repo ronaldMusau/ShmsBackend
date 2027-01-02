@@ -126,6 +126,16 @@ public class PromptAutoCheckService : BackgroundService
         }
     }
 
+    /// <summary>The prompts among these that have a held success callback from M-Pesa (not yet applied or rejected).</summary>
+    private static async Task<HashSet<string>> HeldCallbackCheckoutsAsync(ShmsDbContext db, IEnumerable<string> checkouts, CancellationToken ct)
+    {
+        var ids = checkouts.Where(c => !string.IsNullOrEmpty(c)).Distinct().ToList();
+        if (ids.Count == 0) return new HashSet<string>();
+        return (await db.MpesaCallbackLogs.AsNoTracking()
+            .Where(l => ids.Contains(l.CheckoutRequestId) && l.ResultCode == 0 && !l.Applied && l.Error != null && l.Error.StartsWith(CallbackLogMarks.HeldPrefix))
+            .Select(l => l.CheckoutRequestId).Distinct().ToListAsync(ct)).ToHashSet();
+    }
+
     private async Task RunOnceAsync(CancellationToken ct)
     {
         using var scope = _sp.CreateScope();
@@ -184,6 +194,11 @@ public class PromptAutoCheckService : BackgroundService
             .ThenBy(o => _lastChecked.TryGetValue(o.Checkout, out var l) ? l : DateTime.MinValue)
             .Take(MaxQueriesPerTick).ToList();
 
+        // M-Pesa's own success callback is already here for these (held because M-Pesa's check could not answer when it
+        // came). Together with a "paid" from the status check that is two separate confirmations, so they are recorded at
+        // once instead of waiting a minute for a second status check (Ronald, 2 Jan 2027: payments should not look slow).
+        var withHeldCallback = await HeldCallbackCheckoutsAsync(db, confirmedOnce.Select(o => o.Checkout).Concat(due.Select(o => o.Checkout)), ct);
+
         var first = true;
 
         // Held prompts first: the tenant is on the "confirming" screen. A clear "paid" records it at once (the recorder asks
@@ -228,7 +243,8 @@ public class PromptAutoCheckService : BackgroundService
         }
 
         foreach (var o in confirmedOnce.Where(o => !string.IsNullOrEmpty(o.Checkout)
-                     && PromptCheckPlan.SecondConfirmationDue(_lastChecked.TryGetValue(o.Checkout, out var l) ? now - l : null)).Take(2))
+                     && (withHeldCallback.Contains(o.Checkout)
+                         || PromptCheckPlan.SecondConfirmationDue(_lastChecked.TryGetValue(o.Checkout, out var l) ? now - l : null))).Take(2))
         {
             ct.ThrowIfCancellationRequested();
             if (!first) await Task.Delay(1500, ct);
@@ -268,6 +284,14 @@ public class PromptAutoCheckService : BackgroundService
                     case PromptAnswer.NoAnswer:
                         if (PromptCheckPlan.IsRealAnswer(r) && age >= AttemptStatuses.PromptLife)
                             _realNoAnswerAfterLife.Add(o.Checkout);
+                        break;
+                    case PromptAnswer.PaidWaitForCallback or PromptAnswer.PaidMarkNow when withHeldCallback.Contains(o.Checkout):
+                        // The callback came first and was held: callback + this "paid" record it now, with its receipt.
+                        var now2 = await scope.ServiceProvider.GetRequiredService<ConfirmedPaymentRecorder>()
+                            .RecordAsync(o.Checkout, null, null, RecordedBy.Auto, mpesaJustSaidPaid: true);
+                        if (now2.Ok) _log.LogInformation("Prompt {Checkout} recorded: its held callback and M-Pesa's check both say paid", o.Checkout);
+                        else if (await MarkPaidAtMpesaAsync(db, o.Checkout, ct))
+                            _log.LogWarning("Prompt {Checkout} could not be recorded yet ({Reason}); marked PaidAtMpesa", o.Checkout, now2.Message);
                         break;
                     case PromptAnswer.PaidWaitForCallback:
                         // Record the sign of payment at once (quietly: the callback usually follows within seconds and
