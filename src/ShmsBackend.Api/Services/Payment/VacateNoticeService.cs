@@ -82,9 +82,9 @@ public class VacateNoticeService
         decimal stillToPay = 0m;
         var now = ShmsBackend.Api.Utilities.Eat.Now;
         if (lastBilledIndex >= now.Year * 12 + now.Month)
-            stillToPay = (await _owed.GetOwedThroughMonthAsync(tenant.Id, house.Id, tenant.TenancyCycle, lastBilledMonth, lastBilledYear)).Total;
+            stillToPay = (await _owed.GetOwedThroughMonthAsync(tenant.Id, house.Id, tenant.TenancyCycle, lastBilledMonth, lastBilledYear, ignoreNotice: true)).Total;
         else
-            stillToPay = (await _owed.GetOwedThroughMonthAsync(tenant.Id, house.Id, tenant.TenancyCycle, lastBilledMonth, lastBilledYear)).Overdue;
+            stillToPay = (await _owed.GetOwedThroughMonthAsync(tenant.Id, house.Id, tenant.TenancyCycle, lastBilledMonth, lastBilledYear, ignoreNotice: true)).Overdue;
 
         return new VacateBreakdown
         {

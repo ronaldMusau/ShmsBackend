@@ -67,8 +67,10 @@ public class VacateOwedCalculator
     //  - Overdue: existing rows whose due date has passed.
     //  - Remaining: existing rows not yet due, plus an estimate for each month from the current month through
     //    the through-month that has no row yet, billed the way GenerateMonthlyPaymentsAsync would bill it.
+    // ignoreNotice: for the breakdown of a month the tenant is only looking at (a new notice or a change of month),
+    // the current notice's deposit months must not be skipped (2 Jan 2027).
     public async Task<VacateOwedBreakdown> GetOwedThroughMonthAsync(
-        Guid tenantId, Guid houseId, int tenancyCycle, int throughMonth, int throughYear)
+        Guid tenantId, Guid houseId, int tenancyCycle, int throughMonth, int throughYear, bool ignoreNotice = false)
     {
         var today = ShmsBackend.Api.Utilities.Eat.Today;   // due dates are Nairobi calendar dates
 
@@ -89,19 +91,19 @@ public class VacateOwedCalculator
             .Where(p => p.DueDate >= today)
             .SumAsync(p => p.Amount - p.AmountPaid > 0 ? p.Amount - p.AmountPaid : 0m);
 
-        remaining += await EstimateUnbilledMonthsAsync(tenantId, houseId, tenancyCycle, throughMonth, throughYear, today);
+        remaining += await EstimateUnbilledMonthsAsync(tenantId, houseId, tenancyCycle, throughMonth, throughYear, today, ignoreNotice);
 
         return new VacateOwedBreakdown { Overdue = overdue, Remaining = remaining, Total = overdue + remaining };
     }
 
     private async Task<decimal> EstimateUnbilledMonthsAsync(
-        Guid tenantId, Guid houseId, int tenancyCycle, int throughMonth, int throughYear, DateTime today)
+        Guid tenantId, Guid houseId, int tenancyCycle, int throughMonth, int throughYear, DateTime today, bool ignoreNotice = false)
     {
         var house = await _context.Houses.AsNoTracking().FirstOrDefaultAsync(h => h.Id == houseId);
         if (house == null) return 0m;
 
         var tenant = await _context.Tenants.AsNoTracking().FirstOrDefaultAsync(t => t.Id == tenantId);
-        var vacate = await GetActiveApprovedVacateRequestAsync(tenantId);
+        var vacate = ignoreNotice ? null : await GetActiveApprovedVacateRequestAsync(tenantId);
         // The months the deposit sits for (the last N up to the moving-out month) are never billed.
         var coveredMonths = vacate != null && vacate.SitDeposit ? Math.Max(1, vacate.DepositMonthsCovered) : 0;
 
