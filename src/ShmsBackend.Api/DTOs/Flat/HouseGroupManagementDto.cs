@@ -19,8 +19,7 @@ public class EditHouseGroupDto
     [Range(1, double.MaxValue)]
     [WholeShillings] public decimal NewRentFee { get; set; }
 
-    [Required]
-    [Range(1, double.MaxValue)]
+    /// <summary>Ignored: the deposit is always rent × the flat's deposit months (set by the server).</summary>
     [WholeShillings(AllowZero = true)] public decimal NewDepositFee { get; set; }
 
     [Required]

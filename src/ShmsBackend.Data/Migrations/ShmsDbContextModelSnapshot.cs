@@ -1596,6 +1596,11 @@ namespace ShmsBackend.Data.Migrations
                     b.Property<DateTime?>("DeletedAt")
                         .HasColumnType("datetime2");
 
+                    b.Property<int>("DepositMonths")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("FlatName")
                         .IsRequired()
                         .HasMaxLength(200)
@@ -1810,6 +1815,9 @@ namespace ShmsBackend.Data.Migrations
 
                     b.Property<string>("ProposedCounty")
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<int?>("ProposedDepositMonths")
+                        .HasColumnType("int");
 
                     b.Property<string>("ProposedFlatName")
                         .HasColumnType("nvarchar(max)");

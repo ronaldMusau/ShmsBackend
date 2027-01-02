@@ -38,6 +38,10 @@ public class FlatService
         var settingsProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.Problem(dto.RentDueDay, dto.BillableGracePeriodMonths, dto.VacateNoticeDeadlineDay);
         if (settingsProblem != null)
             throw new InvalidOperationException(settingsProblem);
+        var depositMonths = dto.DepositMonths ?? 1;
+        var depositProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.DepositProblem(depositMonths, dto.SitDeposit);
+        if (depositProblem != null)
+            throw new InvalidOperationException(depositProblem);
 
         var exists = await _context.Flats
             .AnyAsync(f => f.FlatName == dto.FlatName);
@@ -61,6 +65,7 @@ public class FlatService
             BillableGracePeriodMonths = dto.BillableGracePeriodMonths ?? 0,
             VacateNoticeDeadlineDay = dto.VacateNoticeDeadlineDay,
             SitDeposit = dto.SitDeposit,
+            DepositMonths = depositMonths,
             RewardEnabled = dto.RewardEnabled,
             ManagementFeePercentage = dto.ManagementFeePercentage,
             CreatedAt = DateTime.UtcNow,
@@ -89,7 +94,7 @@ public class FlatService
                         HouseNumber = $"{group.HouseNumberPrefix}{i}",
                         HouseTypeId = group.HouseTypeId,
                         RentFee = group.RentFee,
-                        DepositFee = group.DepositFee,
+                        DepositFee = group.RentFee * depositMonths,
                         OccupancyStatus = group.ExistingTenant ? OccupancyStatus.Occupied : OccupancyStatus.Vacant,
                         PaymentStatus = PaymentStatus.NotPaid,
                         IsAwaitingExistingTenant = group.ExistingTenant,
@@ -306,6 +311,7 @@ public class FlatService
             flat.BillableGracePeriodMonths,
             flat.VacateNoticeDeadlineDay,
             flat.SitDeposit,
+            flat.DepositMonths,
             flat.RewardEnabled,
             flat.ManagementFeePercentage,
             flat.LandlordId,
@@ -384,7 +390,11 @@ public class FlatService
         if (dto.Ward != null) flat.Ward = dto.Ward;
         var settingsProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.Problem(dto.RentDueDay, dto.BillableGracePeriodMonths, dto.VacateNoticeDeadlineDay);
         if (settingsProblem != null) throw new InvalidOperationException(settingsProblem);
+        var depositProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.DepositProblem(dto.DepositMonths ?? flat.DepositMonths, dto.SitDeposit ?? flat.SitDeposit);
+        if (depositProblem != null) throw new InvalidOperationException(depositProblem);
         // Only what was sent changes; a missing value never resets a setting to 0 or false.
+        // A new deposit months value re-prices every house on the flat for new tenants (ShmsDbContext.ApplyDepositRule).
+        if (dto.DepositMonths.HasValue) flat.DepositMonths = dto.DepositMonths.Value;
         if (dto.RentDueDay.HasValue) flat.RentDueDay = dto.RentDueDay.Value;
         if (dto.BillableGracePeriodMonths.HasValue) flat.BillableGracePeriodMonths = dto.BillableGracePeriodMonths.Value;
         if (dto.VacateNoticeDeadlineDay.HasValue) flat.VacateNoticeDeadlineDay = dto.VacateNoticeDeadlineDay.Value;

@@ -1711,7 +1711,12 @@ public class PaymentService : IPaymentService
         if (tenant == null) throw new InvalidOperationException("Tenant not found.");
 
         var house = await _context.Houses.FirstOrDefaultAsync(h => h.Id == vacateRequest.HouseId);
-        var depositFee = house?.DepositFee ?? 0m;
+        // The deposit this tenant actually paid: what their initial payment billed (2 Jan 2027). The house's
+        // current deposit can have changed since (rent change, new deposit months) and only applies to new tenants.
+        var paidDeposit = await _context.Payments
+            .Where(p => p.TenantId == tenant.Id && p.IsInitialPayment && p.TenancyCycle == tenant.TenancyCycle && !p.IsDeleted)
+            .Select(p => p.DepositAmount).FirstOrDefaultAsync();
+        var depositFee = paidDeposit ?? house?.DepositFee ?? 0m;
 
         var hasRealInitialPayment = await _context.Payments.AnyAsync(p =>
             p.TenantId == tenant.Id && p.IsInitialPayment && p.TenancyCycle == tenant.TenancyCycle && !p.IsDeleted);

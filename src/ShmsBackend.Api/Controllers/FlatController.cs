@@ -230,6 +230,11 @@ public class FlatController : ControllerBase
         var settingsProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.Problem(dto.RentDueDay, dto.BillableGracePeriodMonths, dto.VacateNoticeDeadlineDay);
         if (settingsProblem != null)
             return BadRequest(new { success = false, message = settingsProblem });
+        // A deposit months value equal to the current one is not a change.
+        if (dto.DepositMonths == flat.DepositMonths) dto.DepositMonths = null;
+        var depositProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.DepositProblem(dto.DepositMonths ?? flat.DepositMonths, dto.SitDeposit ?? flat.SitDeposit);
+        if (depositProblem != null)
+            return BadRequest(new { success = false, message = depositProblem });
 
         var firstStep = await _context.ApprovalSequenceSteps
             .Where(s => s.Module == "FlatEdit")
@@ -281,6 +286,7 @@ public class FlatController : ControllerBase
             ProposedBillableGracePeriodMonths = dto.BillableGracePeriodMonths,
             ProposedVacateNoticeDeadlineDay = dto.VacateNoticeDeadlineDay,
             ProposedSitDeposit = dto.SitDeposit,
+            ProposedDepositMonths = dto.DepositMonths,
             ProposedRewardEnabled = dto.RewardEnabled,
             ProposedManagementFeePercentage = dto.ManagementFeePercentage,
             ProposedGoogleMapsLink = dto.GoogleMapsLink,
@@ -562,6 +568,7 @@ public class FlatController : ControllerBase
             r.ProposedBillableGracePeriodMonths,
             r.ProposedVacateNoticeDeadlineDay,
             r.ProposedSitDeposit,
+            r.ProposedDepositMonths,
             r.ProposedGoogleMapsLink,
             r.RequestedByUserId,
             r.CreatedAt,
@@ -574,6 +581,7 @@ public class FlatController : ControllerBase
             CurrentBillableGracePeriodMonths = r.Flat.BillableGracePeriodMonths,
             CurrentVacateNoticeDeadlineDay = r.Flat.VacateNoticeDeadlineDay,
             CurrentSitDeposit = r.Flat.SitDeposit,
+            CurrentDepositMonths = r.Flat.DepositMonths,
             CurrentRewardEnabled = r.Flat.RewardEnabled,
             ProposedRewardEnabled = r.ProposedRewardEnabled,
             r.ProposedManagementFeePercentage,

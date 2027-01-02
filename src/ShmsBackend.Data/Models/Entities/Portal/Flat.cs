@@ -17,6 +17,9 @@ public class Flat : ISoftDelete
     public int BillableGracePeriodMonths { get; set; } = 0;
     public int VacateNoticeDeadlineDay { get; set; } = 15;
     public bool SitDeposit { get; set; } = false;
+    /// <summary>How many months of rent a new tenant pays as deposit (2 Jan 2027). Each house's DepositFee is always
+    /// RentFee × DepositMonths (kept so by ShmsDbContext). 0 = no deposit: such a flat can't be a sitting flat.</summary>
+    public int DepositMonths { get; set; } = 1;
     public bool RewardEnabled { get; set; } = false;
     public decimal? ManagementFeePercentage { get; set; }  // % of collected rent retained by Management; null = not set
     public Guid LandlordId { get; set; }

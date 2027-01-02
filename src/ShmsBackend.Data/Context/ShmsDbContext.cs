@@ -136,6 +136,66 @@ public class ShmsDbContext : DbContext
     public DbSet<UserAgreement> UserAgreements { get; set; }
     public DbSet<UserIdDocument> UserIdDocuments { get; set; }
 
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+    {
+        ApplyDepositRule();
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ApplyDepositRule();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    /// <summary>
+    /// Deposit = rent × the flat's deposit months (Ronald, 2 Jan 2027), everywhere a house's price is written: creating a
+    /// flat or house, editing a house type group, bulk and scheduled rent changes, and a change of the flat's deposit
+    /// months. A deposit typed on a form is ignored. A tenant's own deposit is what their initial payment billed
+    /// (Payment.DepositAmount), so a later change here only affects new tenants.
+    /// </summary>
+    private void ApplyDepositRule()
+    {
+        var monthsOf = new Dictionary<Guid, int>();
+        foreach (var f in ChangeTracker.Entries<Flat>().Where(e => e.State is EntityState.Added or EntityState.Modified).ToList())
+            monthsOf[f.Entity.Id] = f.Entity.DepositMonths;
+        int Months(Guid flatId)
+        {
+            if (monthsOf.TryGetValue(flatId, out var m)) return m;
+            m = Flats.IgnoreQueryFilters().Where(x => x.Id == flatId).Select(x => x.DepositMonths).FirstOrDefault();
+            monthsOf[flatId] = m;
+            return m;
+        }
+
+        // The flat's deposit months changed: every house on it, and every rent change not yet applied, follows.
+        foreach (var f in ChangeTracker.Entries<Flat>()
+                     .Where(e => e.State == EntityState.Modified && e.Property(x => x.DepositMonths).IsModified).ToList())
+        {
+            var flatId = f.Entity.Id;
+            foreach (var h in Houses.IgnoreQueryFilters().Where(x => x.FlatId == flatId).ToList())
+                h.DepositFee = h.RentFee * f.Entity.DepositMonths;
+            foreach (var c in PendingRentChanges.Where(x => x.AppliedAt == null && x.House!.FlatId == flatId).ToList())
+                c.NewDepositFee = c.NewRentFee * f.Entity.DepositMonths;
+        }
+
+        // Only where a price is being written: a house saved for another reason (occupancy, listing) keeps its figures.
+        foreach (var h in ChangeTracker.Entries<House>().Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified
+                     && (e.Property(x => x.RentFee).IsModified || e.Property(x => x.DepositFee).IsModified || e.Property(x => x.FlatId).IsModified))).ToList())
+        {
+            var want = h.Entity.RentFee * Months(h.Entity.FlatId);
+            if (h.Entity.DepositFee != want) h.Entity.DepositFee = want;
+        }
+
+        foreach (var c in ChangeTracker.Entries<PendingRentChange>().Where(e => e.State == EntityState.Added || (e.State == EntityState.Modified
+                     && e.Entity.AppliedAt == null && (e.Property(x => x.NewRentFee).IsModified || e.Property(x => x.NewDepositFee).IsModified))).ToList())
+        {
+            var flatId = c.Entity.House?.FlatId
+                ?? Houses.IgnoreQueryFilters().Where(x => x.Id == c.Entity.HouseId).Select(x => x.FlatId).FirstOrDefault();
+            var want = c.Entity.NewRentFee * Months(flatId);
+            if (c.Entity.NewDepositFee != want) c.Entity.NewDepositFee = want;
+        }
+    }
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
@@ -256,6 +316,7 @@ public class ShmsDbContext : DbContext
             entity.Property(e => e.Constituency).HasMaxLength(100);
             entity.Property(e => e.Ward).HasMaxLength(100);
             entity.Property(e => e.ManagementFeePercentage).HasColumnType("decimal(18,4)");
+            entity.Property(e => e.DepositMonths).HasDefaultValue(1);
             entity.HasOne(e => e.Landlord)
                   .WithMany()
                   .HasForeignKey(e => e.LandlordId)

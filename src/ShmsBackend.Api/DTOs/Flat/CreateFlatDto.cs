@@ -21,8 +21,7 @@ public class HouseGroupDto
     [Range(1, double.MaxValue)]
     [WholeShillings] public decimal RentFee { get; set; }
 
-    [Required]
-    [Range(1, double.MaxValue)]
+    /// <summary>Ignored: the deposit is always rent × the flat's deposit months (set by the server).</summary>
     [WholeShillings(AllowZero = true)] public decimal DepositFee { get; set; }
 
     public bool ExistingTenant { get; set; } = false;
@@ -48,6 +47,8 @@ public class CreateFlatDto
     public int? BillableGracePeriodMonths { get; set; }
     public int VacateNoticeDeadlineDay { get; set; } = 15;
     public bool SitDeposit { get; set; } = false;
+    /// <summary>Months of rent paid as deposit; blank = 1. 0 = no deposit (no sitting).</summary>
+    public int? DepositMonths { get; set; }
     public bool RewardEnabled { get; set; } = false;
     public decimal? ManagementFeePercentage { get; set; }
 

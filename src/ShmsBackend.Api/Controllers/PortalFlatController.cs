@@ -462,6 +462,10 @@ public class PortalFlatController : ControllerBase
             if (request.ProposedBillableGracePeriodMonths.HasValue) flat.BillableGracePeriodMonths = request.ProposedBillableGracePeriodMonths.Value;
             if (request.ProposedVacateNoticeDeadlineDay.HasValue) flat.VacateNoticeDeadlineDay = request.ProposedVacateNoticeDeadlineDay.Value;
             if (request.ProposedSitDeposit.HasValue) flat.SitDeposit = request.ProposedSitDeposit.Value;
+            // New deposit months re-price every house on the flat for new tenants (ShmsDbContext.ApplyDepositRule);
+            // tenants already in keep the deposit their initial payment billed.
+            if (request.ProposedDepositMonths.HasValue) flat.DepositMonths = request.ProposedDepositMonths.Value;
+            if (flat.DepositMonths == 0) flat.SitDeposit = false;   // no deposit, no sitting
             if (request.ProposedRewardEnabled.HasValue) flat.RewardEnabled = request.ProposedRewardEnabled.Value;
             if (request.ProposedManagementFeePercentage.HasValue) flat.ManagementFeePercentage = request.ProposedManagementFeePercentage.Value;
             if (request.ProposedGoogleMapsLink != null) flat.GoogleMapsLink = request.ProposedGoogleMapsLink;
@@ -687,6 +691,7 @@ public class PortalFlatController : ControllerBase
             r.ProposedBillableGracePeriodMonths,
             r.ProposedVacateNoticeDeadlineDay,
             r.ProposedSitDeposit,
+            r.ProposedDepositMonths,
             r.ProposedGoogleMapsLink,
             r.CreatedAt,
             RequestedByName = requesters.GetValueOrDefault(r.RequestedByUserId, "Unknown"),
@@ -698,6 +703,7 @@ public class PortalFlatController : ControllerBase
             CurrentBillableGracePeriodMonths = r.Flat.BillableGracePeriodMonths,
             CurrentVacateNoticeDeadlineDay = r.Flat.VacateNoticeDeadlineDay,
             CurrentSitDeposit = r.Flat.SitDeposit,
+            CurrentDepositMonths = r.Flat.DepositMonths,
             CurrentRewardEnabled = r.Flat.RewardEnabled,
             ProposedRewardEnabled = r.ProposedRewardEnabled,
             r.ProposedManagementFeePercentage,

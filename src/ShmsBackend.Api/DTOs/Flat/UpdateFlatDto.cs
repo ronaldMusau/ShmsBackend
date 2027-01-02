@@ -20,6 +20,7 @@ public class UpdateFlatDto
     public int? BillableGracePeriodMonths { get; set; }
     public int? VacateNoticeDeadlineDay { get; set; }
     public bool? SitDeposit { get; set; }
+    public int? DepositMonths { get; set; }
     public bool? RewardEnabled { get; set; }
     public decimal? ManagementFeePercentage { get; set; }
     [Required]

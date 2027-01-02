@@ -47,8 +47,9 @@ public class HouseService
         var group = await GroupPriceAsync(dto.FlatId, dto.HouseTypeId, null);
         if (group.Mixed)
             throw new InvalidOperationException("Houses of this type on this flat do not all have the same rent and deposit, so a house cannot be added here until that is sorted out.");
-        if (group.Rent != null && (dto.RentFee != group.Rent || dto.DepositFee != group.Deposit))
-            throw new InvalidOperationException($"Houses of this type on this flat are KES {group.Rent:N2} rent and KES {group.Deposit:N2} deposit. A new house of the same type must have the same rent and deposit.");
+        // The deposit follows the rent (rent × the flat's deposit months), so only the rent is compared.
+        if (group.Rent != null && dto.RentFee != group.Rent)
+            throw new InvalidOperationException($"Houses of this type on this flat are KES {group.Rent:N0} rent. A new house of the same type must have the same rent.");
 
         var house = new House
         {
@@ -232,12 +233,12 @@ public class HouseService
     {
         var prices = await _context.Houses
             .Where(h => h.FlatId == flatId && h.HouseTypeId == houseTypeId && !h.IsDeleted && h.Id != exceptHouseId)
-            .Select(h => new { h.RentFee, h.DepositFee })
+            .Select(h => h.RentFee)
             .Distinct()
             .ToListAsync();
         if (prices.Count == 0) return (null, null, false);
         if (prices.Count > 1) return (null, null, true);
-        return (prices[0].RentFee, prices[0].DepositFee, false);
+        return (prices[0], null, false);   // the deposit always follows the rent
     }
 
     public async Task<object?> UpdateAsync(Guid id, UpdateHouseDto dto)
@@ -258,8 +259,8 @@ public class HouseService
         }
 
         // Rent and deposit belong to the house type on the flat (Edit Flat), never to one house.
-        if ((dto.RentFee.HasValue && dto.RentFee.Value != house.RentFee) || (dto.DepositFee.HasValue && dto.DepositFee.Value != house.DepositFee))
-            throw new InvalidOperationException("Rent and deposit are set for the whole house type on Edit Flat, not for one house.");
+        if (dto.RentFee.HasValue && dto.RentFee.Value != house.RentFee)
+            throw new InvalidOperationException("Rent is set for the whole house type on Edit Flat, not for one house.");
 
         if (dto.HouseTypeId.HasValue)
         {
@@ -270,8 +271,8 @@ public class HouseService
             {
                 // Moving a house into another type must not give that type two prices.
                 var target = await GroupPriceAsync(house.FlatId, dto.HouseTypeId.Value, house.Id);
-                if (target.Mixed || (target.Rent != null && (target.Rent != house.RentFee || target.Deposit != house.DepositFee)))
-                    throw new InvalidOperationException("Houses of that type on this flat have a different rent or deposit, so this house cannot be moved into it.");
+                if (target.Mixed || (target.Rent != null && target.Rent != house.RentFee))
+                    throw new InvalidOperationException("Houses of that type on this flat have a different rent, so this house cannot be moved into it.");
             }
             house.HouseTypeId = dto.HouseTypeId.Value;
         }
