@@ -42,6 +42,9 @@ public class FlatService
         var depositProblem = ShmsBackend.Api.Helpers.FlatSettingsRules.DepositProblem(depositMonths, dto.SitDeposit);
         if (depositProblem != null)
             throw new InvalidOperationException(depositProblem);
+        // Every flat has a location (Ronald, 2 Jan 2027): tenants are placed by county, constituency and ward.
+        if (string.IsNullOrWhiteSpace(dto.County) || string.IsNullOrWhiteSpace(dto.Constituency) || string.IsNullOrWhiteSpace(dto.Ward))
+            throw new InvalidOperationException("Pick the flat's county, constituency and ward.");
 
         var exists = await _context.Flats
             .AnyAsync(f => f.FlatName == dto.FlatName);

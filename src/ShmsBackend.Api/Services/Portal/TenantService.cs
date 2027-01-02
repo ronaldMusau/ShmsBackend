@@ -58,6 +58,17 @@ public class TenantService : ITenantService
 
     public async Task<Tenant> CreateAsync(CreateTenantDto dto)
     {
+        // A tenant is someone in a house (Ronald, 2 Jan 2027): the flat and house are required, and the flat must
+        // have its location, so no tenant is made without a house or placed in a flat with no county/ward.
+        if (!dto.HouseId.HasValue)
+            throw new InvalidOperationException("Pick the flat and the house for this tenant.");
+        var place = await _context.Houses.AsNoTracking().Where(h => h.Id == dto.HouseId.Value)
+            .Select(h => new { h.Flat!.County, h.Flat.Constituency, h.Flat.Ward }).FirstOrDefaultAsync();
+        if (place == null)
+            throw new InvalidOperationException("House not found.");
+        if (string.IsNullOrWhiteSpace(place.County) || string.IsNullOrWhiteSpace(place.Constituency) || string.IsNullOrWhiteSpace(place.Ward))
+            throw new InvalidOperationException("This flat has no location yet. Add its county, constituency and ward on Edit Flat first.");
+
         var existing = await _unitOfWork.Tenants.GetByEmailAsync(dto.Email);
         if (existing != null)
             throw new InvalidOperationException($"Tenant with email {dto.Email} already exists");
