@@ -24,13 +24,14 @@ public class VacateMonthRulesTests
             .And.StartWith(new DateTime(2027, 1, 1)).And.EndWith(new DateTime(2027, 6, 1));
 
     [Fact]
-    public void Sitting_two_months_in_January_starts_in_February()
-        // Ronald's example: two sitting months, giving notice in January, the earliest moving-out month is February.
-        => VacateMonthRules.EarliestMonth(Jan2, 28, 2).Should().Be(new DateTime(2027, 2, 1));
+    public void Sitting_two_months_in_January_starts_in_March()
+        // Ronald's example: in January, two deposit months cover February and March, so the earliest month is March.
+        => VacateMonthRules.EarliestMonth(Jan2, 28, 2).Should().Be(new DateTime(2027, 3, 1));
 
     [Fact]
-    public void Sitting_three_months_after_the_deadline_starts_in_April()
-        => VacateMonthRules.EarliestMonth(Jan29, 28, 3).Should().Be(new DateTime(2027, 4, 1));
+    public void Sitting_three_months_after_the_deadline_starts_in_May()
+        // After the deadline the first month is February; three deposit months cover March, April and May.
+        => VacateMonthRules.EarliestMonth(Jan29, 28, 3).Should().Be(new DateTime(2027, 5, 1));
 
     [Fact]
     public void Deposit_months_come_from_what_was_paid()
